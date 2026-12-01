@@ -46,7 +46,7 @@ module ExisRay
     def initialize(config = ExisRay.configuration)
       @config = config
       @keys = Set.new(Array(config.filtered_keys).map { |key| key.to_s.downcase })
-      @replace_default = config.replace_default ? true : false
+      @unfiltered = Set.new(Array(config.unfiltered_keys).map { |key| key.to_s.downcase })
       @nodes = 0
     end
 
@@ -58,13 +58,14 @@ module ExisRay
     end
 
     # @param key [String, Symbol]
-    # @return [Boolean] true si la clave se tapa: por nombre exacto en la lista del servicio, o por el default
-    #   (salvo que el servicio lo haya reemplazado).
+    # @return [Boolean] true si la clave se tapa: por nombre exacto en la lista del servicio, o por el default,
+    #   salvo que el servicio la haya destapado con `unfiltered_keys`.
     def sensitive?(key)
-      name = key.to_s
-      return true if @keys.include?(name.downcase)
+      name = key.to_s.downcase
+      return true if @keys.include?(name)
+      return false if @unfiltered.include?(name)
 
-      !@replace_default && name.match?(DEFAULT_SENSITIVE)
+      name.match?(DEFAULT_SENSITIVE)
     end
 
     # Tapa `CLAVE=VALOR` y credenciales de `Authorization` dentro de un string.

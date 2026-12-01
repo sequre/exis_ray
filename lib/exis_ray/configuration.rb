@@ -73,14 +73,16 @@ module ExisRay
 
     # @!attribute [rw] filtered_keys
     #   @return [Array<String, Symbol>, nil] Claves que se tapan en el log, por nombre exacto y sin distinguir
-    #   mayúsculas. Se suman al default ({ExisRay::LogSanitizer::DEFAULT_SENSITIVE}) salvo que
-    #   {#replace_default} sea true (ADR-131).
-    #   @example %w[JoinTokens data]
+    #   mayúsculas. Se suman al default ({ExisRay::LogSanitizer::DEFAULT_SENSITIVE}) (ADR-131).
+    #   @example %w[data]
     attr_accessor :filtered_keys
 
-    # @!attribute [rw] replace_default
-    #   @return [Boolean] Si true, {#filtered_keys} reemplaza al default en vez de sumarse. Default `false`.
-    attr_accessor :replace_default
+    # @!attribute [rw] unfiltered_keys
+    #   @return [Array<String, Symbol>, nil] Claves que el default tapa y este servicio necesita ver (falsos
+    #   positivos de "contiene", p. ej. `author`), por nombre exacto y sin distinguir mayúsculas. No destapa una
+    #   clave de {#filtered_keys} (ADR-131).
+    #   @example %w[author max_tokens]
+    attr_accessor :unfiltered_keys
 
     # @!attribute [rw] max_value_chars
     #   @return [Integer] Caracteres por valor string antes de recortarlo. No aplica a `message`, `body`
@@ -113,7 +115,7 @@ module ExisRay
       @emit_legacy_exception_keys = true
       @emit_legacy_path_key = true
       @filtered_keys = nil
-      @replace_default = false
+      @unfiltered_keys = nil
       @max_value_chars = 500
       @max_array_items = 100
       @max_line_bytes = 8192
