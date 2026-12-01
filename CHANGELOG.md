@@ -7,7 +7,7 @@
 
 ### Cambios de comportamiento — revisar antes de actualizar
 - **El modo `:text` ahora tapa y limita.** Antes no filtraba nada.
-- **El texto libre se tapa** (el `body` en JSON y toda línea en texto): `clave=valor`, `clave: valor`, `clave => valor`, `"clave" => valor`, `a[clave]=valor`, `Bearer`/`Basic` y la clave de una URL `esquema://usuario:clave@host`. Antes sólo se filtraban las claves de un Hash y de un string `clave=valor`.
+- **El texto libre se tapa** (el `body` en JSON y toda línea en texto): `clave=valor`, `clave: valor`, `clave => valor`, `"clave" => valor`, `a[clave]=valor`, `Bearer`/`Basic` y la clave de una URL `esquema://usuario:clave@host`. El valor sensible se tapa entero, hasta el próximo espacio: en `a=1&token=x&b=2` también se tapa `&b=2`. Antes sólo se filtraban las claves de un Hash y de un string `clave=valor`.
 - **Una clave sensible tapa su valor entero.** Antes, si el valor era un Hash se recorría y sus hijos no sensibles quedaban visibles (`auth: {user:, provider:}`), y si era un Array se tapaba elemento por elemento.
 - **Valores y líneas tienen tope.** Un string de más de 500 caracteres se corta con `…[TRUNCATED size=N]`, salvo el mensaje entero y los campos de diagnóstico (`body`, `message`, `error_message`, `exception.message`, `exception.stacktrace`, `event`); un array de más de 100 elementos se corta; una línea JSON de más de 8.192 bytes se achica sin romper el JSON. Antes no había topes. Un dashboard o una consulta que lea un valor largo puede ver el marcador.
 - **Si el formatter falla, la línea no lleva el mensaje:** sale el contexto (tiempo, nivel, servicio, traza, negocio) con `filter_error=<clase>`. Antes salía `body` con los primeros 500 caracteres del mensaje, sin tapar.
@@ -17,7 +17,7 @@
 - Con un formatter `proc`, `logger.tagged(...)` sin bloque levantaba `ArgumentError` una vez envuelto: `SanitizingFormatter#initialize_clone` no le pasa `freeze:` a `Proc#clone`.
 
 ### Rendimiento
-- `bin/benchmark-log-sanitizer` mide el p99 por línea: 0,03–0,25 ms en los mensajes típicos (respuesta del Swarm, `clave=valor`, anidado), 0,53 ms en 64 KB sin pares y 6,96 ms en el peor caso medido (64 KB con 8.000 pares `clave=valor`).
+- `bin/benchmark-log-sanitizer` mide el p99 por línea: 0,05–0,22 ms en los mensajes típicos (respuesta del Swarm, `clave=valor`, anidado), 0,55 ms en 64 KB sin pares y 4,49 ms en el peor caso medido (64 KB con 8.000 pares `clave=valor`).
 
 ## [0.11.1] - 2026-06-29
 

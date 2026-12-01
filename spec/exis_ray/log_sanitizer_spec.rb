@@ -83,12 +83,13 @@ RSpec.describe ExisRay::LogSanitizer do
 
     it "tapa CLAVE=VALOR, CLAVE: VALOR y CLAVE => VALOR" do
       expect(sanitizer.sanitize_text("DB_PASSWORD=abc LOG_LEVEL=info")).to eq("DB_PASSWORD=[FILTERED] LOG_LEVEL=info")
-      expect(sanitizer.sanitize_text("a.b-token: zz, other=1")).to eq("a.b-token: [FILTERED], other=1")
+      expect(sanitizer.sanitize_text("a.b-token: zz other=1")).to eq("a.b-token: [FILTERED] other=1")
       expect(sanitizer.sanitize_text("api_key => qq y")).to eq("api_key => [FILTERED] y")
     end
 
-    it "tapa sólo el valor sensible de una query" do
-      expect(sanitizer.sanitize_text("a=1&token=SECRET&b=2")).to eq("a=1&token=[FILTERED]&b=2")
+    it "tapa el valor sensible hasta el espacio, aunque se lleve el resto de una query o una coma" do
+      expect(sanitizer.sanitize_text("a=1&token=SECRET&b=2 c=3")).to eq("a=1&token=[FILTERED] c=3")
+      expect(sanitizer.sanitize_text("token: zz, other=1")).to eq("token: [FILTERED] other=1")
     end
 
     it "tapa la query de una URL con esquema y de un host:puerto" do
@@ -105,7 +106,7 @@ RSpec.describe ExisRay::LogSanitizer do
     end
 
     it "tapa las credenciales de Authorization escritas como texto" do
-      expect(sanitizer.sanitize_text("Authorization: Bearer abc.def-ghi")).to eq("Authorization: [FILTERED] [FILTERED]")
+      expect(sanitizer.sanitize_text("Authorization: Bearer abc.def-ghi")).to eq("Authorization: [FILTERED]")
       expect(sanitizer.sanitize_text("Basic dXNlcjpwYXNz")).to eq("Basic [FILTERED]")
     end
 
@@ -126,8 +127,8 @@ RSpec.describe ExisRay::LogSanitizer do
       inspected = { "user" => { "password" => "S3cr3t" } }.inspect
 
       expect(sanitizer.sanitize_text("params=#{inspected}")).to eq('params={"user" => {"password" => [FILTERED]}}')
-      expect(sanitizer.sanitize_text("POST /login?user[password]=S3cr3t&x=1"))
-        .to eq("POST /login?user[password]=[FILTERED]&x=1")
+      expect(sanitizer.sanitize_text("POST /login?user[password]=S3cr3t&x=1 HTTP/1.1"))
+        .to eq("POST /login?user[password]=[FILTERED] HTTP/1.1")
       expect(sanitizer.sanitize_text("opts={'token' => 'abc'}")).to eq("opts={'token' => [FILTERED]}")
     end
 
@@ -149,6 +150,54 @@ RSpec.describe ExisRay::LogSanitizer do
       line = "Completed 200 OK in 5ms (Views: 1.2ms | ActiveRecord: 0.5ms)"
 
       expect(sanitizer.sanitize_text(line)).to eq(line)
+    end
+  end
+
+  describe "hallazgos del MVF de exis_ray#24" do
+    it "no deja que una clave no sensible se coma la sensible que la sigue (F3)" do
+      expect(sanitizer.sanitize_text("Auth failed: token: SECRET")).not_to include("SECRET")
+      expect(sanitizer.sanitize_text("Error: password = SECRET")).not_to include("SECRET")
+    end
+
+    it "no se cae con miles de pares seguidos (F10)" do
+      expect { sanitizer.sanitize_text("a=" * 20_000) }.not_to raise_error
+    end
+
+    it "tapa el valor sensible entero (F1)" do
+      expect(sanitizer.sanitize_text("Authorization: Token abc123def")).not_to include("abc123def")
+      expect(sanitizer.sanitize_text("password=ab,cd;ef")).to eq("password=[FILTERED]")
+      expect(sanitizer.sanitize_text('auth => {"user" => "SECRET"} next=1')).to eq("auth => [FILTERED] next=1")
+    end
+
+    it "tapa un Symbol como un string (F2)" do
+      expect(sanitizer.call({ note: :"password=SECRET" }).to_s).not_to include("SECRET")
+    end
+
+    it "tapa y recorta un string que no es UTF-8 (F8)" do
+      latin = ("\xE9" * 600).dup.force_encoding("ISO-8859-1")
+
+      result = sanitizer.call({ c: latin, b: ("\xFF" * 600).b })
+
+      expect(result[:c]).to be_valid_encoding
+      expect(result[:c]).to end_with("…[TRUNCATED size=600]")
+      expect(result[:b]).to be_valid_encoding
+    end
+
+    it "recorta por el principio un diagnóstico de más de max_traverse_bytes, sin reemplazarlo (F12)" do
+      result = sanitizer.call({ "exception.stacktrace" => "app/x.rb:1 token=S #{"x" * 70_000}" })
+
+      expect(result["exception.stacktrace"]).to start_with("app/x.rb:1 token=[FILTERED]")
+    end
+
+    it "es la misma regla para una clave de Hash que para una clave en texto" do
+      config.filtered_keys = %w[data]
+      config.unfiltered_keys = %w[author]
+      keys = %w[data DATA metadata author author_token password Cleartext-Password value x_api_key auth.user 1token]
+
+      keys.each do |key|
+        masked = !described_class.new(config).sanitize_text("#{key}=v1").include?("v1")
+        expect(masked).to eq(described_class.new(config).sensitive?(key)), key
+      end
     end
   end
 
@@ -183,9 +232,13 @@ RSpec.describe ExisRay::LogSanitizer do
         .to eq({ params: { "user" => { "password" => "[FILTERED]" } }, creds: { token: "[FILTERED]" } })
     end
 
-    it "reemplaza entero un string de más de max_traverse_bytes, sin recorrerlo" do
-      expect(sanitizer.call("a" * 65_537)).to eq("[TOO_LARGE size=65537]")
-      expect(sanitizer.call("a" * 65_536)).to eq("a" * 65_536)
+    it "reemplaza entero un valor de más de max_traverse_bytes, sin recorrerlo" do
+      expect(sanitizer.call({ comment: "a" * 65_537 })).to eq({ comment: "[TOO_LARGE size=65537]" })
+      expect(sanitizer.call({ body: "a" * 65_536 })).to eq({ body: "a" * 65_536 })
+    end
+
+    it "al mensaje entero de más de max_traverse_bytes lo recorta por el principio" do
+      expect(sanitizer.call("a" * 65_537)).to eq("#{"a" * 65_536}…[TRUNCATED size=65537]")
     end
 
     it "recorta un array a max_array_items" do

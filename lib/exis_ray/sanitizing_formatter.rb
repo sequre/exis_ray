@@ -28,7 +28,7 @@ module ExisRay
 
     # @return [String] la línea del formatter envuelto, con el mensaje tapado y limitado.
     def call(severity, time, progname, msg)
-      __getobj__.call(severity, time, progname, sanitize(msg))
+      limit(__getobj__.call(severity, time, progname, sanitize(msg)))
     rescue StandardError, SystemStackError => e
       __getobj__.call(severity, time, progname, "filter_error=#{e.class.name}")
     end
@@ -48,16 +48,16 @@ module ExisRay
     def sanitize(msg)
       sanitizer = ExisRay::LogSanitizer.new(ExisRay.configuration)
       msg = "#{msg.message} (#{msg.class})\n#{(msg.backtrace || []).join("\n")}" if msg.is_a?(Exception)
-      limit(sanitizer.call(msg))
+      sanitizer.call(msg)
     end
 
-    # Tope de {Configuration#max_line_bytes}: recorta el texto en un borde UTF-8 válido.
-    def limit(msg)
+    # Tope de {Configuration#max_line_bytes} sobre la línea que escribió el formatter envuelto (con su prefijo):
+    # la recorta en un borde UTF-8 válido y conserva el salto de línea.
+    def limit(line)
       max = ExisRay.configuration.max_line_bytes
-      text = msg.is_a?(String) ? msg : msg.inspect
-      return msg if text.bytesize <= max
+      return line if !line.is_a?(String) || line.bytesize <= max
 
-      LogSanitizer.truncate_bytes(text, max - 64)
+      "#{LogSanitizer.truncate_bytes(line, max - 64)}#{"\n" if line.end_with?("\n")}"
     end
   end
 end

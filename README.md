@@ -425,6 +425,7 @@ exis_ray es el único lugar que tapa y limita lo que se loguea (ADR-131): las ge
 
 - Por default, toda clave que **contiene** `password`, `pass`, `passwd`, `secret`, `token`, `api_key` o `auth`, sin distinguir mayúsculas. Se tapa el valor entero, aunque sea un Hash o un Array.
 - Lo mismo dentro de un string: `clave=valor`, `clave: valor`, `clave => valor`, `"clave" => valor` (un `Hash#inspect`) y `a[clave]=valor` (una query); también el valor de `Bearer`/`Basic` y la clave de una URL `esquema://usuario:clave@host`. Un string con JSON adentro se parsea, se tapa y se vuelve a escribir.
+- En un string, el valor sensible se tapa **entero**: entre comillas, un `{…}`/`[…]` balanceado, o hasta el próximo espacio, con el esquema de `Authorization` incluido (`Token abc`). Por eso en `a=1&token=x&b=2` también se tapa `&b=2`: se tapa de más antes que dejar ver una parte.
 
 Cada servicio ajusta el default por nombre exacto:
 
@@ -437,7 +438,7 @@ end
 
 Una clave en las dos listas se tapa. `unfiltered_keys` vale igual en un Hash que en texto.
 
-**Topes** (los defaults en `docs/config/configuracion.md` §f.7): 500 caracteres por valor, 100 elementos por array y 8.192 bytes por línea; un string de más de 64 KB se reemplaza entero sin recorrerlo. No se recortan a 500 el mensaje entero ni los campos de diagnóstico (`body`, `message`, `error_message`, `exception.message`, `exception.stacktrace`, `event`). Si la línea JSON se pasa del tope, se reemplazan primero los campos más grandes que no son de diagnóstico, y después el diagnóstico se recorta conservando el principio; el JSON nunca se rompe.
+**Topes** (los defaults en `docs/config/configuracion.md` §f.7): 500 caracteres por valor, 100 elementos por array y 8.192 bytes por línea; un string de más de 64 KB se reemplaza entero sin recorrerlo, salvo el mensaje y el diagnóstico, que se recortan por el principio. No se recortan a 500 el mensaje entero ni los campos de diagnóstico (`body`, `message`, `error_message`, `exception.message`, `exception.stacktrace`, `event`). Si la línea JSON se pasa del tope, se reemplazan primero los campos más grandes que no son de diagnóstico, y después el diagnóstico se recorta conservando el principio; el JSON nunca se rompe.
 
 **Si tapar falla**, la línea sale con el contexto (tiempo, nivel, servicio, traza) y `filter_error=<clase>`, nunca con el mensaje: un log nunca debe dejar ver un secreto por un error ni romper la app.
 

@@ -44,12 +44,20 @@ RSpec.describe ExisRay::SanitizingFormatter do
       expect(inspecting.call("INFO", time, nil, { password: "S" })).not_to include('"S"')
     end
 
-    it "recorta la línea en un borde UTF-8 válido" do
-      line = formatter.call("INFO", time, nil, "ñ" * 10_000)
+    it "recorta la línea que sale, con el prefijo del formatter, en un borde UTF-8 válido (F5)" do
+      prefixed = described_class.new(proc { |_s, _t, _p, msg| "#{"P" * 200} #{msg}\n" })
+
+      line = prefixed.call("INFO", time, nil, "ñ" * 10_000)
 
       expect(line).to be_valid_encoding
-      expect(line).to end_with("…[TRUNCATED size=20000]\n")
-      expect(line.bytesize).to be <= 8192 + "INFO \n".bytesize
+      expect(line).to end_with("…[TRUNCATED size=#{200 + 1 + 20_000 + 1}]\n")
+      expect(line.bytesize).to be <= 8192
+    end
+
+    it "no falla con un max_line_bytes menor al marcador (F13)" do
+      config.max_line_bytes = 32
+
+      expect(formatter.call("INFO", time, nil, "x" * 100)).to start_with("…[TRUNCATED size=")
     end
 
     it "si tapar falla, escribe filter_error y nunca el mensaje" do

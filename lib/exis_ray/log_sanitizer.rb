@@ -25,21 +25,21 @@ module ExisRay
     # El default de qué se tapa, por "contiene" (el de exis_ray 0.11.1).
     DEFAULT_SENSITIVE = /password|pass|passwd|secret|token|api_key|auth/i
 
-    # `CLAVE=VALOR`, `CLAVE: VALOR` o `CLAVE => VALOR` dentro de un string. La clave puede ir entre comillas o
-    # corchetes (`"password" => "x"` de un `Hash#inspect`, `user[password]=x` de una query). El valor va entre
-    # comillas o corta en un espacio o en un delimitador (`&`, `,`, `;`, `}`, `]`, comillas), así `a=1&token=x`
-    # tapa sólo `x`.
-    #
-    # Para que el costo sea lineal, la clave sólo empieza en el borde de una palabra y se toma entera sin volver
-    # atrás (`*+`): sin eso, un string largo sin separador costaba tiempo cuadrático (medido: 5,6 ms sobre 64 KB;
-    # así, 2,3 ms).
-    KV_IN_TEXT = /
-      (?<![\w.-])(?<key>\w[\w.-]*+)(?<close>["'\]]?)
-      (?<sep>\s*(?:=>|=|:)\s*)
-      (?<value>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&,;"'}\]]+)
-    /x
+    # El valor de un `CLAVE=VALOR` con clave sensible, entero: entre comillas, un `{…}` o `[…]` balanceado (un
+    # `Hash#inspect`), o hasta un espacio (sin cortar en `,` ni `&`: tapa de más antes que dejar ver una parte).
+    # Puede llevar adelante el esquema de un header `Authorization` (`Token abc`).
+    SENSITIVE_VALUE = <<~'REGEX'
+      (?<value>
+        (?:(?:bearer|basic|token|digest)\s+)?
+        (?:"(?:[^"\\]|\\.)*+"
+        |'(?:[^'\\]|\\.)*+'
+        |(?<brace>\{(?:[^{}]++|\g<brace>)*+\})
+        |(?<bracket>\[(?:[^\[\]]++|\g<bracket>)*+\])
+        |["'{\[]?[^\s"'}\]]+)
+      )
+    REGEX
 
-    # Lo que tiene que aparecer en el texto para que {KV_IN_TEXT} o {AUTH_SCHEME} puedan coincidir.
+    # Lo que tiene que aparecer en el texto para que un `CLAVE=VALOR` o {AUTH_SCHEME} puedan coincidir.
     KV_ANCHOR = /=|:/
     AUTH_ANCHOR = /bearer|basic/i
 
@@ -67,6 +67,7 @@ module ExisRay
       @config = config
       @keys = Set.new(Array(config.filtered_keys).map { |key| key.to_s.downcase })
       @unfiltered = Set.new(Array(config.unfiltered_keys).map { |key| key.to_s.downcase })
+      @key_value = self.class.key_value_regex(@keys, @unfiltered)
       @nodes = 0
     end
 
@@ -83,8 +84,39 @@ module ExisRay
     # @param bytes [Integer]
     # @return [String]
     def self.truncate_bytes(text, bytes)
-      "#{text.byteslice(0, bytes).scrub("")}…[TRUNCATED size=#{text.bytesize}]"
+      "#{text.byteslice(0, [bytes, 0].max).scrub("")}…[TRUNCATED size=#{text.bytesize}]"
     end
+
+    # `CLAVE=VALOR`, `CLAVE: VALOR` o `CLAVE => VALOR` en texto, con una clave que {#sensitive?} taparía: la misma
+    # regla (lista del servicio exacta, o el default por "contiene" salvo `unfiltered_keys`), escrita como regex
+    # para buscarla en el texto. La clave puede ir entre comillas o corchetes (`"password" => x`,
+    # `user[password]=x`), empieza en el borde de una palabra y se toma entera sin volver atrás (`*+`), así el costo
+    # es lineal.
+    #
+    # Se compila una vez por combinación de listas: compilarla en cada línea costaba 0,02 ms (medido).
+    #
+    # @param keys [Set<String>] `filtered_keys`, en minúsculas.
+    # @param unfiltered [Set<String>] `unfiltered_keys`, en minúsculas.
+    # @return [Regexp]
+    def self.key_value_regex(keys, unfiltered)
+      @key_value_regexes ||= {}
+      @key_value_regexes[[keys.sort, unfiltered.sort]] ||= build_key_value_regex(keys, unfiltered)
+    end
+
+    def self.build_key_value_regex(keys, unfiltered_keys)
+      word_end = "(?![\\w.-])"
+      exact = ->(names) { names.map { |name| Regexp.escape(name) }.join("|") }
+      by_service = keys.empty? ? nil : "(?:#{exact.call(keys)})#{word_end}"
+      unfiltered = unfiltered_keys.empty? ? "" : "(?!(?:#{exact.call(unfiltered_keys)})#{word_end})"
+      by_default = "#{unfiltered}(?=[\\w.-]*?(?:#{DEFAULT_SENSITIVE.source}))\\w[\\w.-]*+"
+      key = [by_service, by_default].compact.join("|")
+      Regexp.new(<<~REGEX, Regexp::IGNORECASE | Regexp::EXTENDED)
+        (?<![\\w.-])(?<key>#{key})(?<close>["'\\]]?)
+        (?<sep>\\s*(?:=>|=|:)\\s*)
+        #{SENSITIVE_VALUE}
+      REGEX
+    end
+    private_class_method :build_key_value_regex
 
     # @param key [String, Symbol]
     # @return [Boolean] true si la clave se tapa: por nombre exacto en la lista del servicio, o por el default,
@@ -111,15 +143,14 @@ module ExisRay
 
     private
 
-    # Tapa el valor de cada `CLAVE=VALOR` con clave sensible. Si la clave no lo es, tapa adentro de su valor:
-    # puede tener otro par (`host:6379/0?password=x`). El valor es más corto que el texto, así que termina.
+    # Tapa el valor de cada `CLAVE=VALOR` con clave sensible. La regex sólo coincide con claves sensibles, así que
+    # una clave que no lo es no consume nada y no se come el par que la sigue (`failed: token: x`).
     def mask_key_values(text)
       return text unless text.match?(KV_ANCHOR)
 
-      text.gsub(KV_IN_TEXT) do
+      text.gsub(@key_value) do
         match = Regexp.last_match
-        head = "#{match[:key]}#{match[:close]}#{match[:sep]}"
-        sensitive?(match[:key]) ? "#{head}#{FILTERED}" : "#{head}#{mask_key_values(match[:value])}"
+        "#{match[:key]}#{match[:close]}#{match[:sep]}#{FILTERED}"
       end
     end
 
@@ -132,7 +163,8 @@ module ExisRay
       when Hash then walk_hash(obj, depth)
       when Array then walk_array(obj, key, depth)
       when String then walk_string(obj, key, depth)
-      when Numeric, Symbol, TrueClass, FalseClass, NilClass then obj
+      when Symbol then walk_string(obj.to_s, key, depth)
+      when Numeric, TrueClass, FalseClass, NilClass then obj
       else walk_object(obj, key, depth)
       end
     end
@@ -150,8 +182,15 @@ module ExisRay
       items
     end
 
+    # Un string de más de {Configuration#max_traverse_bytes} no se recorre: se reemplaza entero, salvo el
+    # diagnóstico, que se recorta por el principio y se tapa.
     def walk_string(str, key, depth)
-      return "[TOO_LARGE size=#{str.bytesize}]" if str.bytesize > @config.max_traverse_bytes
+      str = to_utf8(str)
+      if str.bytesize > @config.max_traverse_bytes
+        return "[TOO_LARGE size=#{str.bytesize}]" unless untruncated?(key)
+
+        return sanitize_text(self.class.truncate_bytes(str, @config.max_traverse_bytes))
+      end
 
       embedded = parse_json(str)
       return JSON.generate(walk(embedded, key, depth + 1)) unless embedded.nil?
@@ -167,6 +206,14 @@ module ExisRay
              else obj.to_s
              end
       walk(data, key, depth + 1)
+    end
+
+    # Un string en otra codificación se pasa a UTF-8 (lo que no se puede convertir queda como `?`): si no, recortarlo
+    # o escribirlo junto al resto de la línea levanta `Encoding::CompatibilityError`.
+    def to_utf8(str)
+      return str if str.encoding == Encoding::UTF_8
+
+      str.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "?")
     end
 
     # @return [Hash, Array, nil] el JSON de un string que lo es entero; nil si no.

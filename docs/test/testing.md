@@ -10,7 +10,7 @@
 ## 1. Resumen
 
 Estrategia y cobertura de test de la gema (Railtie de observabilidad). Stack:
-**RSpec**, 11 suites / **231** examples (conteo con `rspec --dry-run` por archivo, `21bb813`), **sin SimpleCov**. Cada componente se
+**RSpec**, 11 suites / **241** examples (conteo con `rspec --dry-run` por archivo, rama de exis_ray#24), **sin SimpleCov**. Cada componente se
 testea **aislado con mocks de Rails** (`stub_const`), no contra una app real.
 Filosofía **test-last + FDD**. Este artefacto es el **suplemento gema** del
 piloto RFC-013: ejercita §j (inyección al host + matrix) y confirma que §k
@@ -20,7 +20,7 @@ piloto RFC-013: ejercita §j (inyección al host + matrix) y confirma que §k
 
 ### a. Hecho verificable
 
-- **Suites:** 11 / **231** examples (todos unit aislados).
+- **Suites:** 11 / **241** examples (todos unit aislados).
 - **Modo:** `railtie`/`library` (no http/worker — es gema).
 - **Factories:** 0 (Structs/doubles inline).
 - **Regresiones post-incidente:** 2 (#9, #12) — **con** comentario de origen
@@ -46,8 +46,8 @@ Momento: **test-last**.
 
 | Suite | Nivel | Modo | Nº specs |
 |---|---|---|---|
-| `spec/exis_ray/json_formatter_spec.rb` | unit | library | 63 |
-| `spec/exis_ray/log_sanitizer_spec.rb` | unit | library | 35 |
+| `spec/exis_ray/json_formatter_spec.rb` | unit | library | 64 |
+| `spec/exis_ray/log_sanitizer_spec.rb` | unit | library | 43 |
 | `spec/exis_ray/log_subscriber_spec.rb` | unit | railtie | 29 |
 | `spec/exis_ray/tracer_spec.rb` | unit | library | 27 |
 | `spec/exis_ray/configuration_spec.rb` | unit | library | 27 |
@@ -55,7 +55,7 @@ Momento: **test-last**.
 | `spec/exis_ray/reporter_spec.rb` | unit | library | 8 |
 | `spec/exis_ray/task_monitor_spec.rb` | unit | library | 8 |
 | `spec/exis_ray/http_middleware_spec.rb` | unit | railtie | 7 |
-| `spec/exis_ray/sanitizing_formatter_spec.rb` | unit | library | 8 |
+| `spec/exis_ray/sanitizing_formatter_spec.rb` | unit | library | 9 |
 | `spec/exis_ray/install_log_formatter_spec.rb` | unit | railtie | 3 |
 
 Invocación: `bundle exec rake` (RSpec + RuboCop), ~1.2s.

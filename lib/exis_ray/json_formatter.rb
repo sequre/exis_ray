@@ -82,7 +82,7 @@ module ExisRay
 
     # Escribe la línea con el tope de {Configuration#max_line_bytes}, sin romper el JSON: reemplaza primero los
     # campos más grandes que no son de contexto ni de diagnóstico, después recorta los de diagnóstico, y si
-    # aun así no entra, deja el contexto con `truncated`.
+    # aun así no entra, deja el contexto con `truncated` (sin `tags` si ni eso entra).
     #
     # @param payload [Hash{String => Object}]
     # @return [String]
@@ -96,7 +96,9 @@ module ExisRay
       line = generate(payload)
       return line if line.bytesize <= max
 
-      generate(payload.slice(*CONTEXT_KEYS).merge("truncated" => true))
+      context = payload.slice(*CONTEXT_KEYS).merge("truncated" => true)
+      line = generate(context)
+      line.bytesize <= max ? line : generate(context.except("tags"))
     end
 
     def replace_largest_fields(payload, max)

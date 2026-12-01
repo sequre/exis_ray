@@ -600,6 +600,15 @@ RSpec.describe ExisRay::JsonFormatter do
         expect(line.bytesize).to be <= 8192
       end
 
+      it "no se pasa del tope aunque el contexto solo no entre (F4)" do
+        allow(formatter).to receive(:current_tags).and_return(["x" * 9000])
+
+        line = line_for("hola")
+
+        expect(line.bytesize).to be <= 8192
+        expect(JSON.parse(line)).to include("service" => "test-service", "truncated" => true)
+      end
+
       it "no toca una línea que entra" do
         line = line_for({ event: "e", note: "n" })
 
