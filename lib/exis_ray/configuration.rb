@@ -71,6 +71,35 @@ module ExisRay
     #   @example false
     attr_accessor :emit_legacy_path_key
 
+    # @!attribute [rw] filtered_keys
+    #   @return [Array<String, Symbol>, nil] Claves que se tapan en el log, por nombre exacto y sin distinguir
+    #   mayúsculas. Se suman al default ({ExisRay::LogSanitizer::DEFAULT_SENSITIVE}) salvo que
+    #   {#replace_default} sea true (ADR-131).
+    #   @example %w[JoinTokens data]
+    attr_accessor :filtered_keys
+
+    # @!attribute [rw] replace_default
+    #   @return [Boolean] Si true, {#filtered_keys} reemplaza al default en vez de sumarse. Default `false`.
+    attr_accessor :replace_default
+
+    # @!attribute [rw] max_value_chars
+    #   @return [Integer] Caracteres por valor string antes de recortarlo. No aplica a `message`, `body`
+    #   ni `exception.*`. Default 500.
+    attr_accessor :max_value_chars
+
+    # @!attribute [rw] max_array_items
+    #   @return [Integer] Elementos por array antes de recortarlo. Default 100.
+    attr_accessor :max_array_items
+
+    # @!attribute [rw] max_line_bytes
+    #   @return [Integer] Bytes por línea de log. Default 8192.
+    attr_accessor :max_line_bytes
+
+    # @!attribute [rw] max_traverse_bytes
+    #   @return [Integer] Un string más grande que esto no se recorre ni se parsea: se reemplaza entero.
+    #   Default 65536.
+    attr_accessor :max_traverse_bytes
+
     # Inicializa la configuración con valores por defecto compatibles con AWS X-Ray.
     def initialize
       @trace_header = "HTTP_X_AMZN_TRACE_ID"
@@ -83,6 +112,12 @@ module ExisRay
       @deployment_environment = default_deployment_environment
       @emit_legacy_exception_keys = true
       @emit_legacy_path_key = true
+      @filtered_keys = nil
+      @replace_default = false
+      @max_value_chars = 500
+      @max_array_items = 100
+      @max_line_bytes = 8192
+      @max_traverse_bytes = 65_536
     end
 
     # Lee la versión del servicio desde la configuración de Rails.

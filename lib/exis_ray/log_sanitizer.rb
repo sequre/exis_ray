@@ -1,0 +1,151 @@
+# frozen_string_literal: true
+
+require "json"
+
+module ExisRay
+  # Tapa lo sensible y limita el tamaño de un mensaje de log, antes de escribirlo (ADR-131).
+  #
+  # Es el único lugar que decide qué se tapa: lo usan {JsonFormatter} y {SanitizingFormatter}.
+  # No muta lo que recibe: devuelve una copia.
+  #
+  # Qué se tapa:
+  # - una clave de un Hash que coincide (ver {#sensitive?}): su valor entero, aunque sea un Hash o un Array;
+  # - dentro de un string, `CLAVE=VALOR`, `CLAVE: VALOR` y `CLAVE => VALOR` con una clave que coincide, y el
+  #   valor de `Bearer`/`Basic`;
+  # - un string con JSON adentro se parsea, se tapa y se vuelve a escribir como string.
+  #
+  # Límites, después de tapar: {Configuration#max_value_chars} por string (salvo las claves de
+  # {UNTRUNCATED_KEYS}), {Configuration#max_array_items} por array, y un string de más de
+  # {Configuration#max_traverse_bytes} se reemplaza entero sin recorrerlo. El tope por línea lo aplica cada
+  # formatter, porque depende de cómo escribe la línea.
+  class LogSanitizer
+    # Marcador de un valor tapado.
+    FILTERED = "[FILTERED]"
+
+    # El default de qué se tapa, por "contiene" (el de exis_ray 0.11.1).
+    DEFAULT_SENSITIVE = /password|pass|passwd|secret|token|api_key|auth/i
+
+    # `CLAVE=VALOR`, `CLAVE: VALOR` o `CLAVE => VALOR` dentro de un string. El valor va entre comillas o corta
+    # en un espacio o en un delimitador (`&`, `,`, `;`, `}`, `]`, comillas), así `a=1&token=x` tapa sólo `x`.
+    KV_IN_TEXT = /(?<key>[A-Za-z_][\w.-]*)(?<sep>\s*(?:=>|=|:)\s*)(?<value>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&,;"'}\]]+)/
+
+    # Credenciales de un header `Authorization` escritas como texto.
+    AUTH_SCHEME = %r{\b(?<scheme>Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+}i
+
+    # Claves cuyo valor no se recorta a {Configuration#max_value_chars}: el diagnóstico de la línea.
+    UNTRUNCATED_KEYS = %w[message body].freeze
+
+    # Profundidad y cantidad de nodos que se recorren; lo que pasa se reemplaza por un marcador.
+    MAX_DEPTH = 20
+    MAX_NODES = 10_000
+
+    # @param config [ExisRay::Configuration]
+    def initialize(config = ExisRay.configuration)
+      @config = config
+      @keys = Set.new(Array(config.filtered_keys).map { |key| key.to_s.downcase })
+      @replace_default = config.replace_default ? true : false
+      @nodes = 0
+    end
+
+    # @param obj [Object] el mensaje o un valor del mensaje.
+    # @return [Object] una copia con lo sensible tapado y los límites aplicados.
+    def call(obj)
+      @nodes = 0
+      walk(obj, nil, 0)
+    end
+
+    # @param key [String, Symbol]
+    # @return [Boolean] true si la clave se tapa: por nombre exacto en la lista del servicio, o por el default
+    #   (salvo que el servicio lo haya reemplazado).
+    def sensitive?(key)
+      name = key.to_s
+      return true if @keys.include?(name.downcase)
+
+      !@replace_default && name.match?(DEFAULT_SENSITIVE)
+    end
+
+    # Tapa `CLAVE=VALOR` y credenciales de `Authorization` dentro de un string.
+    #
+    # @param text [String]
+    # @return [String]
+    def sanitize_text(text)
+      text = text.scrub
+      text = text.gsub(AUTH_SCHEME) { "#{Regexp.last_match[:scheme]} #{FILTERED}" }
+      text.gsub(KV_IN_TEXT) do
+        match = Regexp.last_match
+        sensitive?(match[:key]) ? "#{match[:key]}#{match[:sep]}#{FILTERED}" : match[0]
+      end
+    end
+
+    private
+
+    def walk(obj, key, depth)
+      @nodes += 1
+      return "[TRUNCATED nodes]" if @nodes > MAX_NODES
+      return "[TRUNCATED depth]" if depth > MAX_DEPTH
+
+      case obj
+      when Hash then walk_hash(obj, depth)
+      when Array then walk_array(obj, key, depth)
+      when String then walk_string(obj, key, depth)
+      when Numeric, Symbol, TrueClass, FalseClass, NilClass then obj
+      else walk_object(obj, key, depth)
+      end
+    end
+
+    def walk_hash(hash, depth)
+      hash.each_with_object({}) do |(key, value), result|
+        result[key] = sensitive?(key) ? FILTERED : walk(value, key, depth + 1)
+      end
+    end
+
+    def walk_array(array, key, depth)
+      max = @config.max_array_items
+      items = array.first(max).map { |element| walk(element, key, depth + 1) }
+      items << "[TRUNCATED count=#{array.size}]" if array.size > max
+      items
+    end
+
+    def walk_string(str, key, depth)
+      return "[TOO_LARGE size=#{str.bytesize}]" if str.bytesize > @config.max_traverse_bytes
+
+      embedded = parse_json(str)
+      return JSON.generate(walk(embedded, key, depth + 1)) unless embedded.nil?
+
+      truncate(sanitize_text(str), key)
+    end
+
+    # Objetos que no son Hash/Array/String: se pasan a su forma de datos y se recorren igual.
+    def walk_object(obj, key, depth)
+      data = if obj.respond_to?(:to_unsafe_h) then obj.to_unsafe_h
+             elsif obj.is_a?(Struct) then obj.to_h
+             elsif obj.respond_to?(:as_json) then obj.as_json
+             else obj.to_s
+             end
+      walk(data, key, depth + 1)
+    end
+
+    # @return [Hash, Array, nil] el JSON de un string que lo es entero; nil si no.
+    def parse_json(str)
+      stripped = str.lstrip
+      return unless stripped.start_with?("{", "[")
+
+      parsed = JSON.parse(stripped)
+      parsed.is_a?(Hash) || parsed.is_a?(Array) ? parsed : nil
+    rescue JSON::ParserError
+      nil
+    end
+
+    def truncate(str, key)
+      return str if untruncated?(key)
+
+      max = @config.max_value_chars
+      str.length > max ? "#{str[0, max]}…[TRUNCATED size=#{str.length}]" : str
+    end
+
+    def untruncated?(key)
+      name = key.to_s
+      UNTRUNCATED_KEYS.include?(name) || name.start_with?("exception")
+    end
+  end
+end

@@ -528,44 +528,4 @@ RSpec.describe ExisRay::JsonFormatter do
       expect(result).not_to have_key("source")
     end
   end
-
-  describe "#filter_sensitive_hash (privado)" do
-    it "filtra claves sensibles en el nivel raíz" do
-      result = formatter.send(:filter_sensitive_hash, { user: "gabriel", password: "secret" })
-
-      expect(result[:user]).to eq("gabriel")
-      expect(result[:password]).to eq("[FILTERED]")
-    end
-
-    it "filtra claves sensibles en hashes anidados" do
-      result = formatter.send(:filter_sensitive_hash, {
-                                db: { host: "localhost", token: "abc123" }
-                              })
-
-      expect(result[:db][:host]).to eq("localhost")
-      expect(result[:db][:token]).to eq("[FILTERED]")
-    end
-
-    it "filtra claves sensibles dentro de arrays de hashes" do
-      result = formatter.send(:filter_sensitive_hash, {
-                                users: [{ name: "gabriel", password: "secret" }, { name: "ana", password: "other" }]
-                              })
-
-      expect(result[:users][0][:name]).to eq("gabriel")
-      expect(result[:users][0][:password]).to eq("[FILTERED]")
-      expect(result[:users][1][:password]).to eq("[FILTERED]")
-    end
-
-    it "filtra claves sensibles en arrays primitivos cuando la clave padre es sensible" do
-      result = formatter.send(:filter_sensitive_hash, { tokens: %w[abc def] })
-
-      expect(result[:tokens]).to eq(["[FILTERED]", "[FILTERED]"])
-    end
-
-    it "no altera valores no sensibles en arrays" do
-      result = formatter.send(:filter_sensitive_hash, { tags: %w[admin active] })
-
-      expect(result[:tags]).to eq(%w[admin active])
-    end
-  end
 end
