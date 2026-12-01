@@ -31,8 +31,9 @@ module ExisRay
     CONTEXT_KEYS = %w[time level severity_number service service_version deployment_environment request_id
                       root_id trace_id sidekiq_job task source user_id isp_id correlation_id tags].freeze
 
-    # Claves que se recortan por último para cumplir el tope de línea: el diagnóstico.
-    DIAGNOSTIC_KEYS = %w[event message body].freeze
+    # Claves que se recortan por último para cumplir el tope de línea: el diagnóstico, en este orden (`event`
+    # al final: es lo que identifica la línea).
+    DIAGNOSTIC_KEYS = %w[body message event].freeze
 
     # Mapeo de severity_text OTel a SeverityNumber del Log Data Model.
     # https://opentelemetry.io/docs/specs/otel/log/data-model/#field-severitynumber
@@ -298,16 +299,21 @@ module ExisRay
     # Castea a número o a objeto JSON los strings de un Hash o un Array, recursivamente (lo que hacía el filtro
     # de 0.11.1 al recorrer el mensaje).
     #
+    # Con los mismos topes de profundidad y de nodos que el sanitizer: lo que pasa se deja sin castear, y lo
+    # recorta el sanitizer después. El presupuesto va como argumento porque el formatter se comparte entre hilos.
+    #
     # @param obj [Object]
     # @param key [String, Symbol, nil]
     # @param depth [Integer]
+    # @param budget [Array<Integer>] nodos que quedan por recorrer, compartido por toda la recursión.
     # @return [Object]
-    def cast_deep(obj, key = nil, depth = 0)
-      return obj if depth > ExisRay::LogSanitizer::MAX_DEPTH
+    def cast_deep(obj, key = nil, depth = 0, budget = [ExisRay::LogSanitizer::MAX_NODES])
+      budget[0] -= 1
+      return obj if depth > ExisRay::LogSanitizer::MAX_DEPTH || budget[0].negative?
 
       case obj
-      when Hash then obj.to_h { |k, v| [k, cast_deep(v, k, depth + 1)] }
-      when Array then obj.map { |element| cast_deep(element, key, depth + 1) }
+      when Hash then obj.to_h { |k, v| [k, cast_deep(v, k, depth + 1, budget)] }
+      when Array then obj.map { |element| cast_deep(element, key, depth + 1, budget) }
       when String then cast_value(key, obj)
       else obj
       end

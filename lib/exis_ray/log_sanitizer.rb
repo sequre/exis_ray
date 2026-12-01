@@ -27,7 +27,19 @@ module ExisRay
 
     # `CLAVE=VALOR`, `CLAVE: VALOR` o `CLAVE => VALOR` dentro de un string. El valor va entre comillas o corta
     # en un espacio o en un delimitador (`&`, `,`, `;`, `}`, `]`, comillas), así `a=1&token=x` tapa sólo `x`.
-    KV_IN_TEXT = /(?<key>[A-Za-z_][\w.-]*)(?<sep>\s*(?:=>|=|:)\s*)(?<value>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&,;"'}\]]+)/
+    #
+    # Para que el costo sea lineal, la clave sólo empieza en el borde de una palabra y se toma entera sin volver
+    # atrás (`*+`): sin eso, un string largo sin separador costaba tiempo cuadrático (medido: 5,6 ms sobre 64 KB;
+    # así, 2,3 ms). `:` seguido de `//` es el esquema de una URL, no un separador.
+    KV_IN_TEXT = %r{
+      (?<![\w.-])(?<key>\w[\w.-]*+)
+      (?<sep>\s*(?:=>|=|:(?!//))\s*)
+      (?<value>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&,;"'\}\]]+)
+    }x
+
+    # Lo que tiene que aparecer en el texto para que {KV_IN_TEXT} o {AUTH_SCHEME} puedan coincidir.
+    KV_ANCHOR = /=|:/
+    AUTH_ANCHOR = /bearer|basic/i
 
     # Credenciales de un header `Authorization` escritas como texto.
     AUTH_SCHEME = %r{\b(?<scheme>Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+}i
@@ -73,16 +85,26 @@ module ExisRay
     # @param text [String]
     # @return [String]
     def sanitize_text(text)
+      # Cada pasada se saltea si su ancla no está: buscar un literal es mucho más barato que recorrer la regex.
       text = text.scrub
-      text = text.gsub(AUTH_SCHEME) { "#{Regexp.last_match[:scheme]} #{FILTERED}" }
-      text = text.gsub(URL_CREDENTIALS) { "#{Regexp.last_match[:prefix]}#{FILTERED}@" }
-      text.gsub(KV_IN_TEXT) do
-        match = Regexp.last_match
-        sensitive?(match[:key]) ? "#{match[:key]}#{match[:sep]}#{FILTERED}" : match[0]
-      end
+      text = text.gsub(AUTH_SCHEME) { "#{Regexp.last_match[:scheme]} #{FILTERED}" } if text.match?(AUTH_ANCHOR)
+      text = text.gsub(URL_CREDENTIALS) { "#{Regexp.last_match[:prefix]}#{FILTERED}@" } if text.include?("://")
+      mask_key_values(text)
     end
 
     private
+
+    # Tapa el valor de cada `CLAVE=VALOR` con clave sensible. Si la clave no lo es, tapa adentro de su valor:
+    # puede tener otro par (`host:6379/0?password=x`). El valor es más corto que el texto, así que termina.
+    def mask_key_values(text)
+      return text unless text.match?(KV_ANCHOR)
+
+      text.gsub(KV_IN_TEXT) do
+        match = Regexp.last_match
+        head = "#{match[:key]}#{match[:sep]}"
+        sensitive?(match[:key]) ? "#{head}#{FILTERED}" : "#{head}#{mask_key_values(match[:value])}"
+      end
+    end
 
     def walk(obj, key, depth)
       @nodes += 1
@@ -148,7 +170,10 @@ module ExisRay
       str.length > max ? "#{str[0, max]}…[TRUNCATED size=#{str.length}]" : str
     end
 
+    # El mensaje entero (clave nil) tampoco se recorta acá: lo limita el tope de línea.
     def untruncated?(key)
+      return true if key.nil?
+
       name = key.to_s
       UNTRUNCATED_KEYS.include?(name) || name.start_with?("exception")
     end

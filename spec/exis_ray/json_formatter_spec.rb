@@ -291,7 +291,7 @@ RSpec.describe ExisRay::JsonFormatter do
 
         result = call("event=boot")
 
-        # tenant_id="42" se castea a Integer por filter_sensitive_hash (igual que cualquier otro KV)
+        # tenant_id="42" se castea a Integer por cast_deep (igual que cualquier otro KV)
         expect(result).to include("tenant_id" => 42, "region" => "us-east-1", "event" => "boot")
       end
 
