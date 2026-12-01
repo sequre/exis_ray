@@ -88,7 +88,7 @@ El estándar de logging que implementa está definido en `skill/SKILL.md` (API, 
 ### Core
 
 - **`ExisRay::Tracer`** — Contexto de trazabilidad distribuida (AWS X-Ray). Extiende `ActiveSupport::CurrentAttributes` para thread-safety. Campos: `trace_id`, `root_id`, `self_id`, `source`, `created_at`, `request_id`, `sidekiq_job`, `task`.
-- **`ExisRay::JsonFormatter`** — Formateador global. Acepta Hash, KV strings (`key=value`) y texto libre. Inyecta automáticamente el contexto del Tracer y del Current en cada línea. Castea valores numéricos y filtra claves sensibles.
+- **`ExisRay::JsonFormatter`** — Formateador global. Acepta Hash, KV strings (`key=value`) y texto libre. Inyecta automáticamente el contexto del Tracer y del Current en cada línea. Castea valores numéricos; tapa y limita lo sensible vía `ExisRay::LogSanitizer`, igual que `SanitizingFormatter` en modo texto (ADR-131, `README.md` §*Filtrado y topes de los logs*).
 - **`ExisRay::Current`** — Contexto de negocio (user_id, isp_id, correlation_id). Clase abstracta — la app host la subclasifica.
 - **`ExisRay::Reporter`** — Wrapper de Sentry. Clase abstracta — la app host la subclasifica.
 - **`ExisRay::Configuration`** — Configuración global con defaults para AWS X-Ray.
@@ -176,7 +176,7 @@ ExisRay.configuration.json_logs?                # => true/false
 
 ### Seguridad
 
-- Claves sensibles (`password|pass|passwd|secret|token|api_key|auth`) → `[FILTERED]`
+- Claves sensibles → `[FILTERED]`: el default por "contiene" (`password|pass|passwd|secret|token|api_key|auth`) más `filtered_keys` del servicio, menos `unfiltered_keys`; también dentro de strings. Topes por valor, array y línea. Detalle: `README.md` §*Filtrado y topes de los logs*
 - Nunca loguear PII. Solo `user_id`, `isp_id`
 
 ### Source válidos

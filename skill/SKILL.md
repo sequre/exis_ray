@@ -193,7 +193,7 @@ end
 
 Reglas:
 
-- `JsonFormatter` filtra claves sensibles del hash retornado (mismo regex que el resto del formatter).
+- Lo que devuelve pasa por el mismo filtro que el mensaje (`README.md` §*Filtrado y topes de los logs*).
 - Si el override revienta, el formatter rescata silenciosamente (logging no afecta flujo principal).
 - Precedencia: campos canónicos del Tracer y keys del mensaje del developer pisan `log_fields` en colisión. Solo sirve para agregar fields nuevos, no para overrideear los canónicos.
 
@@ -293,7 +293,7 @@ Se asigna automaticamente a `Rails.logger.formatter` cuando `log_format: :json`.
 - **String KV** (`"event=foo bar=baz"`): parsea pares y los eleva al root del JSON. Util para one-liners rapidos.
 - **String libre**: asigna al campo `body` (OTel log body).
 
-Casteo automatico: integers, floats, objetos JSON (`{...}`, `[...]`). Filtra claves sensibles (`password|secret|token|api_key|auth`) a `[FILTERED]`. Fallback a JSON minimo si el formateo falla.
+Casteo automatico: integers, floats, objetos JSON (`{...}`, `[...]`). Tapa lo sensible y limita valores y línea con `ExisRay::LogSanitizer` (default + `filtered_keys` − `unfiltered_keys`, ADR-131; `README.md` §*Filtrado y topes de los logs*). Si tapar o escribir falla: contexto + `filter_error`, nunca el mensaje.
 
 #### Criterio auto-inyectado vs manual
 

@@ -1,10 +1,10 @@
 # Configuración — exis_ray
 
-> meta: artefacto · RFC-012 (12-Factor App §III, shape v2.2) · generado arch-structure + arch-enrich · anclado a commit `7db39ca` (v0.11.0) · cobertura **inventario base completa · §f enriquecido 11/11 · §j mapeado 2/2**
+> meta: artefacto · RFC-012 (12-Factor App §III, shape v2.2) · generado arch-structure + arch-enrich · anclado a commit `7db39ca` (v0.11.0); las filas de filtrado y topes (§b, §f.7, §i, §j) actualizadas a mano leyendo el código en `21bb813` (exis_ray#23) · cobertura **inventario base completa · §f enriquecido 17/17 · §j mapeado 2/2**
 
 ## 1. Resumen
 
-Gema de tracing/observabilidad. Configuración pública vía `ExisRay.configure do |config| ... end` (clase `ExisRay::Configuration`, 10 opciones con defaults compatibles AWS X-Ray) + 1 env var de runtime (`HOSTNAME`). Sin scheduler propio; el `Railtie` inyecta middlewares, formatter de logs e instrumentación de Sidekiq/BugBunny/ActiveResource al host durante el boot.
+Gema de tracing/observabilidad. Configuración pública vía `ExisRay.configure do |config| ... end` (clase `ExisRay::Configuration`, 16 opciones: las de trazas con defaults compatibles AWS X-Ray, y 6 de filtrado y topes de los logs) + 1 env var de runtime (`HOSTNAME`). Sin scheduler propio; el `Railtie` inyecta middlewares, formatter de logs e instrumentación de Sidekiq/BugBunny/ActiveResource al host durante el boot.
 
 ## 2. Cuerpo
 
@@ -12,9 +12,9 @@ Gema de tracing/observabilidad. Configuración pública vía `ExisRay.configure 
 
 | métrica | conteo |
 |---|---|
-| total vars/opciones | 11 |
+| total vars/opciones | 17 |
 | requeridas | 0 |
-| con default | 11 |
+| con default | 17 |
 | derivadas | 2 |
 | secretas | 0 |
 
@@ -32,6 +32,12 @@ Gema de tracing/observabilidad. Configuración pública vía `ExisRay.configure 
 | `deployment_environment` | String/nil | no | `derived(Rails.env)` | derived | `configuration.rb:83,113-117` | no |
 | `emit_legacy_exception_keys` | Boolean | no | `true` | code-default | `configuration.rb:84` | no |
 | `emit_legacy_path_key` | Boolean | no | `true` | code-default | `configuration.rb:85` | no |
+| `filtered_keys` | Array<String, Symbol>/nil | no | `nil` | code-default | `configuration.rb:117`, `log_sanitizer.rb` `#sensitive?` | no |
+| `unfiltered_keys` | Array<String, Symbol>/nil | no | `nil` | code-default | `configuration.rb:118`, `log_sanitizer.rb` `#sensitive?` | no |
+| `max_value_chars` | Integer | no | `500` | code-default | `configuration.rb:119`, `log_sanitizer.rb` `#truncate` | no |
+| `max_array_items` | Integer | no | `100` | code-default | `configuration.rb:120`, `log_sanitizer.rb` `#walk_array` | no |
+| `max_line_bytes` | Integer | no | `8192` | code-default | `configuration.rb:121`, `json_formatter.rb` `#limit_line`, `sanitizing_formatter.rb` `#limit` | no |
+| `max_traverse_bytes` | Integer | no | `65536` | code-default | `configuration.rb:122`, `log_sanitizer.rb` `#walk_string` | no |
 | `HOSTNAME` | String | no | `"local"` (fallback) | env | `task_monitor.rb:81` | no |
 
 > Solo shape — sin valores reales (RFC-012 §3). `requerida=no` en las 10 opciones: el `initialize` siembra default a todas; `HOSTNAME` cae a `"local"` si ausente.
@@ -59,22 +65,22 @@ Gema de tracing/observabilidad. Configuración pública vía `ExisRay.configure 
 | `exis_ray.configure_middleware` | initializer | inserta `ExisRay::HttpMiddleware` after `ActionDispatch::RequestId` (fallback `use`) | `railtie.rb:14-23` |
 | `exis_ray.configure_logging` | initializer (after `:load_config_initializers`) | en modo texto: `app.config.log_tags << proc { trace_id ∥ root_id }` | `railtie.rb:28-36` |
 | validación de clases | `config.after_initialize` | `raise` si `current_class`/`reporter_class` no heredan de base | `railtie.rb:45-53` |
-| formatter JSON global | `config.after_initialize` (modo json) | `Rails.logger.formatter = ExisRay::JsonFormatter.new` | `railtie.rb:57` |
+| formatter de logs | `config.after_initialize` | `ExisRay.install_log_formatter(Rails.logger)`: modo json → `ExisRay::JsonFormatter`; modo texto → el formatter que ya tenía, envuelto en `ExisRay::SanitizingFormatter` (tapa y limita sin cambiar el formato, ADR-131) | `railtie.rb:56`, `exis_ray.rb` `.install_log_formatter` |
 | LogSubscriber HTTP | `config.after_initialize` (modo json) | `ExisRay::LogSubscriber.install!` (reemplaza Lograge/defaults Rails) | `railtie.rb:62` |
 | instrumentación BugBunny | `config.after_initialize` (si `defined?(::BugBunny)`) | consumer middleware + `rpc_reply_headers` + `on_rpc_reply` | `railtie.rb:68-90` |
 | instrumentación ActiveResource | `config.after_initialize` (si `defined?(ActiveResource::Base)`) | `prepend ExisRay::ActiveResourceInstrumentation` | `railtie.rb:93-99` |
-| instrumentación Sidekiq | `config.after_initialize` (si `defined?(::Sidekiq)`) | client/server middleware + `Sidekiq.logger.formatter` (modo json) | `railtie.rb:102-123` |
+| instrumentación Sidekiq | `config.after_initialize` (si `defined?(::Sidekiq)`) | client/server middleware + `ExisRay.install_log_formatter(::Sidekiq.logger)` (json o texto, igual que Rails) | `railtie.rb:102-123` |
 
 ### §j Inyección a gemas configuradas
 
 | gema configurada | superficie tocada | file:line | mapeo opción local → gema | ancla |
 |---|---|---|---|---|
 | `::BugBunny` | `consumer_middlewares.use ConsumerTracingMiddleware`; `configuration.rpc_reply_headers`; `configuration.on_rpc_reply` | `railtie.rb:71-88` | `propagation_trace_header` → key del header en `rpc_reply_headers` (`railtie.rb:75`) y lectura en `on_rpc_reply` (`railtie.rb:79`). El middleware/consumer no mapea opción de valor. | **integración opcional** (guard `defined?(::BugBunny)`), **no es dependencia declarada** (ausente de gemspec/Gemfile.lock) → sin ancla cross-repo, no aplica `skills.yml` |
-| `::Sidekiq` | `configure_client` / `configure_server` (middleware chains); `Sidekiq.logger.formatter` | `railtie.rb:106-121` | `log_format=:json` (vía `json_logs?`) → `Sidekiq.logger.formatter = ExisRay::JsonFormatter.new` (`railtie.rb:121`). Las chains de middleware no mapean opción de valor. | **integración opcional** (guard `defined?(::Sidekiq)`), no es dependencia declarada → sin `docs/config/` a linkear |
+| `::Sidekiq` | `configure_client` / `configure_server` (middleware chains); `Sidekiq.logger.formatter` | `railtie.rb:106-121` | `log_format` → `ExisRay.install_log_formatter(::Sidekiq.logger)` (`railtie.rb:121`): `JsonFormatter` en json, `SanitizingFormatter` sobre el suyo en texto. Las chains de middleware no mapean opción de valor. | **integración opcional** (guard `defined?(::Sidekiq)`), no es dependencia declarada → sin `docs/config/` a linkear |
 
 ## f. Enriquecimiento semántico
 
-> cobertura: 11/11 vars enriquecidas; ausencia ≠ "no aplica".
+> cobertura: 17/17 vars enriquecidas; ausencia ≠ "no aplica".
 
 ### f.1 Propagación de trace context (`*trace_header`)
 
@@ -117,11 +123,25 @@ Gema de tracing/observabilidad. Configuración pública vía `ExisRay.configure 
 |---|---|---|---|---|---|
 | `HOSTNAME` | infra | silent-default (`"local"` si ausente) | per-task (leído al generar root en TaskMonitor, `task_monitor.rb:81`) | boot-only (env del contenedor) | sufijo del hostname (post último `-`) como `pod_id` en el `root_id` de tasks; en K8s/Docker lo inyecta el orquestador |
 
+### f.7 Filtrado y topes de los logs (ADR-131)
+
+Las lee `ExisRay::LogSanitizer`, que usan los dos formatters (json y texto). Se crea uno por línea, así que un cambio en runtime aplica a la línea siguiente.
+
+| var | categoría | failure-mode | side-effect | scope-override | business-reason / definición |
+|---|---|---|---|---|---|
+| `filtered_keys` | security | silent-default (`nil` → sólo el default `/password\|pass\|passwd\|secret\|token\|api_key\|auth/i`, por "contiene") | per-line | mutable-singleton | claves que **este servicio** tapa además del default, por nombre exacto y sin distinguir mayúsculas. Tapa el valor entero (aunque sea un Hash o un Array), en Hashes y en texto (`clave=valor`, `"clave" => valor`, `a[clave]=valor`). BCM y BMS: `%w[data]` |
+| `unfiltered_keys` | security | silent-default (`nil` → no se destapa nada) | per-line | mutable-singleton | claves que el default tapa y el servicio necesita ver (falsos positivos de "contiene", p. ej. `author`), por nombre exacto. **Nunca** destapa una clave de `filtered_keys`. Vale igual en texto: es la vía para que un servicio deje ver el password de PPPoE si lo loguea con clave `password` |
+| `max_value_chars` | observability | silent-default | per-line | mutable-singleton | caracteres por valor string; lo que pasa se corta con `…[TRUNCATED size=N]` (N en **caracteres**). No aplica al mensaje entero ni a `LogSanitizer::DIAGNOSTIC_KEYS` |
+| `max_array_items` | observability | silent-default | per-line | mutable-singleton | elementos por array; los que sobran se reemplazan por `"[TRUNCATED count=N]"` |
+| `max_line_bytes` | observability | silent-default | per-line | mutable-singleton | bytes por línea. JSON: reemplaza primero los campos más grandes que no son de contexto ni de diagnóstico, después recorta el diagnóstico conservando el principio (orden de `DIAGNOSTIC_KEYS`), y si no entra deja el contexto con `truncated: true`; nunca rompe el JSON. Texto: corta en un borde UTF-8 válido. Marcador con N en **bytes**. Con un valor menor a 64, en texto la línea sale como `filter_error=NoMethodError` y en JSON queda sólo el contexto con `truncated: true` (medido con 32) |
+| `max_traverse_bytes` | performance | silent-default | per-line | mutable-singleton | un string más grande no se recorre ni se parsea: se reemplaza entero por `"[TOO_LARGE size=N]"`. Acota el costo de tapar por línea |
+
 **Threading (§h):** los callbacks RPC de BugBunny (`on_rpc_reply`, `railtie.rb:77-88`) corren en el **thread del publisher** y resuelven `reporter_class`/`current_class` vía los helpers memoizados. `ExisRay::Tracer`/`Current` heredan `ActiveSupport::CurrentAttributes` (thread/fiber-local). Constraint: el valor de config es un singleton global; las clases resueltas se comparten entre threads — safe porque son class objects inmutables tras boot.
 
 **Ramificadores intra-config (§g):**
 
-- `log_format=:json` (vía `json_logs?`) ramifica la aplicabilidad de **`log_subscriber_class`** (inerte en `:text` — `install!` solo corre en modo json) y dispara `JsonFormatter` global + `Sidekiq.logger.formatter` (`railtie.rb:56-65,121`).
+- `log_format=:json` (vía `json_logs?`) ramifica la aplicabilidad de **`log_subscriber_class`** (inerte en `:text` — `install!` solo corre en modo json) y elige el formatter de Rails y de Sidekiq (`ExisRay.install_log_formatter`, `railtie.rb:56,121`): `JsonFormatter` en json, `SanitizingFormatter` sobre el que ya tenían en texto.
+- `filtered_keys` le gana a `unfiltered_keys`: una clave en las dos listas se tapa.
 - `emit_legacy_exception_keys` / `emit_legacy_path_key` ramifican **qué keys se emiten** en el log, no la aplicabilidad de otras vars.
 
 ## 3. Inferencias
@@ -137,8 +157,9 @@ Gema de tracing/observabilidad. Configuración pública vía `ExisRay.configure 
 
 ## 4. Cobertura y fronteras
 
-- **Inventario base completo** para v0.11.0 — las 11 vars/opciones del código están listadas.
-- **Enriquecimiento §f completo 11/11** — categoría · failure-mode · side-effect · scope-override · business-reason por opción, + threading (§h) y ramificadores (§g). Anclado al consumidor real (`file:line`); las inferencias quedan en §3 para verificación humana.
+- **Inventario base completo** — las 17 vars/opciones del código están listadas (las 6 de filtrado y topes, contra `21bb813`).
+- ⚠️ **Drift previo a exis_ray#23, sin corregir:** varias anclas `configuration.rb:NN` de las filas de v0.11.0 (§b) ya no apuntan a la línea del default (p. ej. `trace_header` está en `configuration.rb:107`, no en `:76`).
+- **Enriquecimiento §f completo 17/17** — categoría · failure-mode · side-effect · scope-override · business-reason por opción, + threading (§h) y ramificadores (§g). Anclado al consumidor real (`file:line`); las inferencias quedan en §3 para verificación humana.
 - **Mapeo §j → gema completo 2/2** — `propagation_trace_header`→BugBunny RPC headers; `log_format`→Sidekiq formatter. Ancla cross-repo de BugBunny pendiente (no declarada en `skills.yml`, ver §3).
 - **Fuera de alcance:** `ENV["TENANT_ID"]` en `current.rb:22` es **ejemplo en comentario YARD** (no consumo real) → no se lista. Vars de Rails core (`SECRET_KEY_BASE`, `RAILS_ENV`, etc.) las aporta la app host, no esta gema.
 - **`config.x.version`** (lectura de `service_version`) depende del host — la gema solo lee, no define.

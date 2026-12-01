@@ -195,7 +195,7 @@ Current.region = request.headers["X-Region"]
 **Reglas:**
 
 - Default `{}` — cero overhead si no se override.
-- `JsonFormatter` filtra claves sensibles del hash retornado (`api_key`, `token`, etc.).
+- Lo que devuelve pasa por el mismo filtro que el mensaje (ver [Filtrado y topes de los logs](#filtrado-y-topes-de-los-logs)).
 - Si el override revienta, el formatter lo rescata silenciosamente (logging nunca debe afectar el flujo principal).
 - **Precedencia**: los campos canónicos del Tracer (`trace_id`, `root_id`, etc.) y las keys del propio mensaje del developer (ej. `Rails.logger.info "tenant_id=99"`) pisan `log_fields`. No sirve para overrideear campos canónicos, solo para agregar nuevos.
 
@@ -417,9 +417,29 @@ Roadmap: default `false` en v0.12.0; flag y key `path` removidos en v1.0.
 
 > **Sobre `url.path` vs `http_route`:** son semánticamente distintos — `url.path` es la URL **concreta** (alta cardinalidad, ej. `/users/42`), `http_route` es el **template** matcheado (baja cardinalidad, ej. `/users/:id`). En endpoints sin params coinciden en valor (ej. `/up`), pero ambos se siguen emitiendo porque cumplen roles distintos en dashboards/queries downstream. La dupe en valor es esperada, no es un bug.
 
-### Filtrado de claves sensibles
+### Filtrado y topes de los logs
 
-Las claves que matcheen `/password|pass|passwd|secret|token|api_key|auth/i` se reemplazan automáticamente por `[FILTERED]`, tanto en strings KV como en Hashes (incluyendo anidados).
+exis_ray es el único lugar que tapa y limita lo que se loguea (ADR-131): las gemas y la app le pasan el dato completo, y el formatter lo tapa antes de escribirlo. Aplica en los dos modos: en `:json` lo hace `JsonFormatter`; en `:text`, el Railtie envuelve el formatter que ya tenía el logger (el de Rails y el de Sidekiq), así que el formato de la línea no cambia.
+
+**Qué se tapa** (el valor pasa a ser `[FILTERED]`):
+
+- Por default, toda clave que **contiene** `password`, `pass`, `passwd`, `secret`, `token`, `api_key` o `auth`, sin distinguir mayúsculas. Se tapa el valor entero, aunque sea un Hash o un Array.
+- Lo mismo dentro de un string: `clave=valor`, `clave: valor`, `clave => valor`, `"clave" => valor` (un `Hash#inspect`) y `a[clave]=valor` (una query); también el valor de `Bearer`/`Basic` y la clave de una URL `esquema://usuario:clave@host`. Un string con JSON adentro se parsea, se tapa y se vuelve a escribir.
+
+Cada servicio ajusta el default por nombre exacto:
+
+```ruby
+ExisRay.configure do |c|
+  c.filtered_keys   = %w[data]     # se tapan además del default
+  c.unfiltered_keys = %w[author]   # el default las tapa ("auth") y este servicio las necesita ver
+end
+```
+
+Una clave en las dos listas se tapa. `unfiltered_keys` vale igual en un Hash que en texto.
+
+**Topes** (los defaults en `docs/config/configuracion.md` §f.7): 500 caracteres por valor, 100 elementos por array y 8.192 bytes por línea; un string de más de 64 KB se reemplaza entero sin recorrerlo. No se recortan a 500 el mensaje entero ni los campos de diagnóstico (`body`, `message`, `error_message`, `exception.message`, `exception.stacktrace`, `event`). Si la línea JSON se pasa del tope, se reemplazan primero los campos más grandes que no son de diagnóstico, y después el diagnóstico se recorta conservando el principio; el JSON nunca se rompe.
+
+**Si tapar falla**, la línea sale con el contexto (tiempo, nivel, servicio, traza) y `filter_error=<clase>`, nunca con el mensaje: un log nunca debe dejar ver un secreto por un error ni romper la app.
 
 ### LogSubscriber custom
 
