@@ -33,6 +33,16 @@ module ExisRay
       __getobj__.call(severity, time, progname, "filter_error=#{e.class.name}")
     end
 
+    # `ActiveSupport::TaggedLogging#tagged` sin bloque clona el formatter. El `initialize_clone` de `Delegator` le
+    # pasa `freeze:` al clon del envuelto, y `Proc#clone` no lo acepta (Ruby 3.4): con un formatter `proc`, el
+    # `tagged` de la app levantaba `ArgumentError`.
+    #
+    # @param other [SanitizingFormatter]
+    # @return [void]
+    def initialize_clone(other, **)
+      __setobj__(other.__getobj__.clone)
+    end
+
     private
 
     def sanitize(msg)

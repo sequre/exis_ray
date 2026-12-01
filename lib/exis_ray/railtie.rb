@@ -53,19 +53,15 @@ module ExisRay
       end
 
       # Aplicamos el formateador JSON globalmente al logger ya instanciado de Rails
-      if ExisRay.configuration.json_logs? && Rails.logger
-        Rails.logger.formatter = ExisRay::JsonFormatter.new
+      ExisRay.install_log_formatter(Rails.logger)
 
+      if ExisRay.configuration.json_logs? && Rails.logger
         # Activamos nuestro LogSubscriber HTTP y suprimimos los de Rails por defecto.
         # Reemplaza Lograge, compatible con Rails 6, 7 y 8.
         require "exis_ray/log_subscriber"
         ExisRay::LogSubscriber.install!
 
         log_boot("component=exis_ray event=json_logging_enabled")
-      else
-        # Modo texto: se envuelve el formatter que ya tiene el logger, para tapar y limitar sin cambiar el
-        # formato (ADR-131).
-        ExisRay::SanitizingFormatter.install(Rails.logger)
       end
 
       # --- Integración BugBunny ---
@@ -122,11 +118,7 @@ module ExisRay
           end
         end
 
-        if ExisRay.configuration.json_logs?
-          ::Sidekiq.logger.formatter = ExisRay::JsonFormatter.new if ::Sidekiq.logger
-        else
-          ExisRay::SanitizingFormatter.install(::Sidekiq.logger)
-        end
+        ExisRay.install_log_formatter(::Sidekiq.logger)
         log_boot("component=exis_ray event=sidekiq_instrumented")
       end
     end

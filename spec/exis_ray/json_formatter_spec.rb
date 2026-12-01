@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "timeout"
 
 RSpec.describe ExisRay::JsonFormatter do
   subject(:formatter) { described_class.new }
@@ -526,6 +527,128 @@ RSpec.describe ExisRay::JsonFormatter do
       expect(result).not_to have_key("root_id")
       expect(result).not_to have_key("task")
       expect(result).not_to have_key("source")
+    end
+  end
+
+  describe "tapado y topes (ADR-131)" do
+    let(:config) { ExisRay::Configuration.new }
+
+    before { allow(ExisRay).to receive(:configuration).and_return(config) }
+
+    def line_for(msg)
+      formatter.call(severity, timestamp, progname, msg)
+    end
+
+    context "cuando se tapa" do
+      it "tapa un secreto en un string clave=valor" do
+        line = line_for("event=login password=SECRET")
+
+        expect(JSON.parse(line)).to include("event" => "login", "password" => "[FILTERED]")
+        expect(line).not_to include("SECRET")
+      end
+
+      it "tapa las claves de la lista del servicio" do
+        config.filtered_keys = %w[data]
+
+        line = line_for({ event: "x", data: { a: "SECRET" } })
+
+        expect(JSON.parse(line)).to include("data" => "[FILTERED]")
+        expect(line).not_to include("SECRET")
+      end
+
+      it "tapa el JSON que viene adentro de un valor clave=valor" do
+        result = call('event=x queue_opts={"password":"SECRET","n":1}')
+
+        expect(result["queue_opts"]).to eq({ "password" => "[FILTERED]", "n" => 1 })
+      end
+
+      it "tapa el body libre y no lo recorta por caracteres" do
+        result = call("login failed password=SECRET #{"x" * 600}")
+
+        expect(result["body"]).to eq("login failed password=[FILTERED] #{"x" * 600}")
+      end
+    end
+
+    context "con el tope de línea (max_line_bytes)" do
+      it "achica el message antes que el event" do
+        line = line_for({ event: "job_failed", message: "m" * 20_000 })
+        result = JSON.parse(line)
+
+        expect(result["event"]).to eq("job_failed")
+        expect(result["message"]).to end_with("…[TRUNCATED size=20000]")
+        expect(line.bytesize).to be <= 8192
+      end
+
+      it "no toca una línea que entra" do
+        line = line_for({ event: "e", note: "n" })
+
+        expect(line).not_to include("TRUNCATED")
+        expect(JSON.parse(line)).not_to have_key("truncated")
+      end
+
+      it "reemplaza primero el campo más grande que no es de diagnóstico" do
+        result = JSON.parse(line_for({ event: "e", a: Array.new(100) { "x" * 500 } }))
+
+        expect(result).to include("event" => "e", "a" => "[TRUNCATED size=50301]")
+      end
+
+      it "siempre escribe JSON válido, en UTF-8 y dentro del tope (propiedad, semilla fija)" do
+        random = Random.new(20_261_201)
+        pieces = ["a", "ñ", "😀", '"', "\n", "\\", "token=x ", " "]
+        text = ->(max) { Array.new(random.rand(0..max)) { pieces.sample(random: random) }.join }
+
+        200.times do |i|
+          msg = case i % 3
+                when 0 then text.call(40_000)
+                when 1 then { event: text.call(50), message: text.call(30_000), body: text.call(30_000), x: text.call(20_000) }
+                else { event: { nested: text.call(20_000) }, list: Array.new(random.rand(0..150)) { text.call(200) } }
+                end
+          line = line_for(msg)
+
+          expect(line).to be_valid_encoding
+          expect(line.bytesize).to be <= 8192
+          expect(JSON.parse(line)).to include("service" => "test-service", "level" => "INFO")
+        end
+      end
+    end
+
+    context "cuando tapar o escribir falla" do
+      it "escribe el contexto y filter_error, nunca el mensaje" do
+        allow(ExisRay::LogSanitizer).to receive(:new).and_raise(ArgumentError)
+
+        line = line_for("password=SECRET plain text")
+
+        expect(JSON.parse(line)).to include("filter_error" => "ArgumentError")
+        expect(JSON.parse(line)).not_to have_key("body")
+        expect(line).not_to include("SECRET")
+      end
+
+      it "conserva la traza y el negocio en el fallback" do
+        allow(ExisRay::LogSanitizer).to receive(:new).and_raise(ArgumentError)
+        allow(ExisRay::Tracer).to receive(:request_id).and_return("r-1")
+        allow(ExisRay).to receive(:current_class).and_return(Class.new { def self.user_id = 7 })
+
+        expect(call("x")).to include("request_id" => "r-1", "user_id" => 7, "service" => "test-service")
+      end
+
+      it "no levanta con un SystemStackError" do
+        sanitizer = instance_double(ExisRay::LogSanitizer)
+        allow(sanitizer).to receive(:call).and_raise(SystemStackError)
+        allow(ExisRay::LogSanitizer).to receive(:new).and_return(sanitizer)
+
+        expect(call({ a: 1 })).to include("filter_error" => "SystemStackError")
+      end
+
+      it "no se cuelga con un Hash que se referencia a sí mismo" do
+        cyclic = {}
+        cyclic[:a] = cyclic
+        cyclic[:b] = cyclic
+        cyclic[:c] = cyclic
+
+        line = Timeout.timeout(2) { line_for(cyclic) }
+
+        expect { JSON.parse(line) }.not_to raise_error
+      end
     end
   end
 end

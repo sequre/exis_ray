@@ -30,12 +30,12 @@ module ExisRay
     #
     # Para que el costo sea lineal, la clave sólo empieza en el borde de una palabra y se toma entera sin volver
     # atrás (`*+`): sin eso, un string largo sin separador costaba tiempo cuadrático (medido: 5,6 ms sobre 64 KB;
-    # así, 2,3 ms). `:` seguido de `//` es el esquema de una URL, no un separador.
-    KV_IN_TEXT = %r{
+    # así, 2,3 ms).
+    KV_IN_TEXT = /
       (?<![\w.-])(?<key>\w[\w.-]*+)
-      (?<sep>\s*(?:=>|=|:(?!//))\s*)
-      (?<value>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&,;"'\}\]]+)
-    }x
+      (?<sep>\s*(?:=>|=|:)\s*)
+      (?<value>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&,;"'}\]]+)
+    /x
 
     # Lo que tiene que aparecer en el texto para que {KV_IN_TEXT} o {AUTH_SCHEME} puedan coincidir.
     KV_ANCHOR = /=|:/
@@ -44,8 +44,10 @@ module ExisRay
     # Credenciales de un header `Authorization` escritas como texto.
     AUTH_SCHEME = %r{\b(?<scheme>Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+}i
 
-    # Credenciales en una URL (`esquema://usuario:clave@host`): se tapa la clave.
-    URL_CREDENTIALS = %r{(?<prefix>\b[a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s@/]+@}i
+    # Credenciales en una URL (`esquema://usuario:clave@host`): se tapa la clave, hasta la última `@` antes del
+    # host (una `@` sin codificar en la clave no la corta). Una `/` sin codificar en la clave no se ve: esa URL ya
+    # es inválida.
+    URL_CREDENTIALS = %r{(?<prefix>\b[a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s/]+@}i
 
     # Claves cuyo valor no se recorta a {Configuration#max_value_chars}: el diagnóstico de la línea.
     UNTRUNCATED_KEYS = %w[message body].freeze

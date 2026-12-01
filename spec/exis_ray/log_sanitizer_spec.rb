@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "action_controller/metal/strong_parameters"
 
 RSpec.describe ExisRay::LogSanitizer do
   subject(:sanitizer) { described_class.new(config) }
@@ -32,6 +33,158 @@ RSpec.describe ExisRay::LogSanitizer do
 
     it "no altera valores no sensibles en arrays" do
       expect(sanitizer.call({ tags: %w[admin active] })).to eq({ tags: %w[admin active] })
+    end
+  end
+
+  describe "#sensitive? con la lista del servicio (filtered_keys / unfiltered_keys)" do
+    it "tapa una clave de filtered_keys sin distinguir mayúsculas" do
+      config.filtered_keys = %w[data]
+
+      expect(sanitizer.call({ data: { x: 1 }, "DATA" => "y" })).to eq({ data: "[FILTERED]", "DATA" => "[FILTERED]" })
+    end
+
+    it "aplica filtered_keys por nombre exacto, no por 'contiene'" do
+      config.filtered_keys = %w[data]
+
+      expect(sanitizer.call({ metadata: "m", data_id: 5 })).to eq({ metadata: "m", data_id: 5 })
+    end
+
+    it "no destapa con unfiltered_keys una clave que el servicio pidió tapar" do
+      config.filtered_keys = %w[author]
+      config.unfiltered_keys = %w[author]
+
+      expect(sanitizer.call({ author: "x" })).to eq({ author: "[FILTERED]" })
+    end
+
+    it "destapa con unfiltered_keys sólo la clave exacta" do
+      config.unfiltered_keys = %w[author]
+
+      expect(sanitizer.call({ author: "Ana", author_token: "t" })).to eq({ author: "Ana", author_token: "[FILTERED]" })
+    end
+
+    it "normaliza las claves configuradas (Symbol, mayúsculas)" do
+      config.filtered_keys = [:Data]
+
+      expect(sanitizer.call({ "data" => "s" })).to eq({ "data" => "[FILTERED]" })
+    end
+
+    it "decide igual dentro de un string que en un Hash" do
+      expect(sanitizer.sanitize_text("author: Ana")).to eq("author: [FILTERED]")
+
+      config.unfiltered_keys = %w[author]
+      expect(described_class.new(config).sanitize_text("author: Ana")).to eq("author: Ana")
+    end
+  end
+
+  describe "#sanitize_text" do
+    def leaks?(text, secret)
+      sanitizer.sanitize_text(text).include?(secret)
+    end
+
+    it "tapa CLAVE=VALOR, CLAVE: VALOR y CLAVE => VALOR" do
+      expect(sanitizer.sanitize_text("DB_PASSWORD=abc LOG_LEVEL=info")).to eq("DB_PASSWORD=[FILTERED] LOG_LEVEL=info")
+      expect(sanitizer.sanitize_text("a.b-token: zz, other=1")).to eq("a.b-token: [FILTERED], other=1")
+      expect(sanitizer.sanitize_text("api_key => qq y")).to eq("api_key => [FILTERED] y")
+    end
+
+    it "tapa sólo el valor sensible de una query" do
+      expect(sanitizer.sanitize_text("a=1&token=SECRET&b=2")).to eq("a=1&token=[FILTERED]&b=2")
+    end
+
+    it "tapa la query de una URL con esquema y de un host:puerto" do
+      expect(leaks?("GET https://api.x/cb?token=SECRET1", "SECRET1")).to be(false)
+      expect(leaks?("redis://localhost:6379/0?password=SECRET2", "SECRET2")).to be(false)
+    end
+
+    it "tapa un par sensible dentro del valor entre comillas de otro" do
+      expect(sanitizer.sanitize_text('msg="a token=z" n=1')).to eq('msg="a token=[FILTERED]" n=1')
+    end
+
+    it "tapa una clave que empieza con un dígito" do
+      expect(sanitizer.sanitize_text("1token=x")).to eq("1token=[FILTERED]")
+    end
+
+    it "tapa las credenciales de Authorization escritas como texto" do
+      expect(sanitizer.sanitize_text("Authorization: Bearer abc.def-ghi")).to eq("Authorization: [FILTERED] [FILTERED]")
+      expect(sanitizer.sanitize_text("Basic dXNlcjpwYXNz")).to eq("Basic [FILTERED]")
+    end
+
+    it "tapa la clave de una URL esquema://usuario:clave@host" do
+      expect(sanitizer.sanitize_text("postgres://app:S3cr3t@db:5432/x")).to eq("postgres://app:[FILTERED]@db:5432/x")
+      expect(sanitizer.sanitize_text("redis://:pw@h:1/0")).to eq("redis://:[FILTERED]@h:1/0")
+    end
+
+    it "tapa entera una clave de URL con una @ sin codificar" do
+      expect(sanitizer.sanitize_text("postgres://app:p@ss@db/x")).to eq("postgres://app:[FILTERED]@db/x")
+    end
+
+    it "tapa el inspect de un Hash de Ruby 3.4 con claves Symbol" do
+      expect(sanitizer.sanitize_text('{password: "SECRET"}')).to eq("{password: [FILTERED]}")
+    end
+
+    it "no altera una línea normal de Rails" do
+      line = "Completed 200 OK in 5ms (Views: 1.2ms | ActiveRecord: 0.5ms)"
+
+      expect(sanitizer.sanitize_text(line)).to eq(line)
+    end
+  end
+
+  describe "#call: recorrido y límites" do
+    it "no recorta el mensaje entero (un String en la raíz)" do
+      expect(sanitizer.call("x" * 600)).to eq("x" * 600)
+    end
+
+    it "recorta un valor string a max_value_chars" do
+      expect(sanitizer.call({ comment: "x" * 600 })).to eq({ comment: "#{"x" * 500}…[TRUNCATED size=600]" })
+    end
+
+    it "no recorre una clave sensible con un Hash adentro" do
+      expect(sanitizer.call({ auth: { user: "u", provider: "p" } })).to eq({ auth: "[FILTERED]" })
+    end
+
+    it "tapa el JSON embebido en un string y lo devuelve como string" do
+      result = sanitizer.call({ payload: '{"password":"SECRET","n":1}' })
+
+      expect(result).to eq({ payload: '{"password":"[FILTERED]","n":1}' })
+    end
+
+    it "recorre ActionController::Parameters y Struct" do
+      params = ActionController::Parameters.new(user: { password: "S" })
+      creds = Struct.new(:token).new("S")
+
+      expect(sanitizer.call({ params: params, creds: creds }))
+        .to eq({ params: { "user" => { "password" => "[FILTERED]" } }, creds: { token: "[FILTERED]" } })
+    end
+
+    it "reemplaza entero un string de más de max_traverse_bytes, sin recorrerlo" do
+      expect(sanitizer.call("a" * 65_537)).to eq("[TOO_LARGE size=65537]")
+      expect(sanitizer.call("a" * 65_536)).to eq("a" * 65_536)
+    end
+
+    it "recorta un array a max_array_items" do
+      expect(sanitizer.call({ ids: (1..101).to_a })).to eq({ ids: (1..100).to_a + ["[TRUNCATED count=101]"] })
+      expect(sanitizer.call({ ids: (1..100).to_a })).to eq({ ids: (1..100).to_a })
+    end
+
+    it "corta lo que pasa de MAX_DEPTH sin escribirlo" do
+      deep = (1..25).reduce({ password: "S" }) { |acc, i| { "l#{i}": acc } }
+
+      json = sanitizer.call(deep).to_json
+      expect(json).to include("[TRUNCATED depth]")
+      expect(json).not_to include('"S"')
+    end
+
+    it "corta lo que pasa de MAX_NODES" do
+      result = sanitizer.call({ items: Array.new(100) { Array.new(101, 1) } }.merge(more: Array.new(100) { [1] }))
+
+      expect(result.to_json).to include("[TRUNCATED nodes]")
+    end
+
+    it "no muta la entrada" do
+      input = { password: "S", n: [1] }.freeze
+
+      expect { sanitizer.call(input) }.not_to raise_error
+      expect(input).to eq({ password: "S", n: [1] })
     end
   end
 end

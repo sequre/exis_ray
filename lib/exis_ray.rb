@@ -63,6 +63,22 @@ module ExisRay
       yield(configuration)
     end
 
+    # Pone el formatter de logs que corresponde a {Configuration#log_format}: {JsonFormatter} en JSON, o el que
+    # el logger ya tenía, envuelto en {SanitizingFormatter}, en texto (ADR-131). Lo usa el Railtie para el
+    # logger de Rails y el de Sidekiq.
+    #
+    # @param logger [Logger, nil]
+    # @return [void]
+    def install_log_formatter(logger)
+      return if logger.nil?
+
+      if configuration.json_logs?
+        logger.formatter = JsonFormatter.new
+      else
+        SanitizingFormatter.install(logger)
+      end
+    end
+
     # --- Helpers Centralizados de Resolución de Clases ---
 
     # Resuelve y retorna la clase configurada para manejar el contexto de negocio (Current).
