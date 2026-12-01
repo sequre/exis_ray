@@ -11,7 +11,7 @@ module ExisRay
   # Qué se tapa:
   # - una clave de un Hash que coincide (ver {#sensitive?}): su valor entero, aunque sea un Hash o un Array;
   # - dentro de un string, `CLAVE=VALOR`, `CLAVE: VALOR` y `CLAVE => VALOR` con una clave que coincide, y el
-  #   valor de `Bearer`/`Basic`;
+  #   valor de `Bearer`/`Basic`, y la clave de una URL `esquema://usuario:clave@host`;
   # - un string con JSON adentro se parsea, se tapa y se vuelve a escribir como string.
   #
   # Límites, después de tapar: {Configuration#max_value_chars} por string (salvo las claves de
@@ -31,6 +31,9 @@ module ExisRay
 
     # Credenciales de un header `Authorization` escritas como texto.
     AUTH_SCHEME = %r{\b(?<scheme>Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+}i
+
+    # Credenciales en una URL (`esquema://usuario:clave@host`): se tapa la clave.
+    URL_CREDENTIALS = %r{(?<prefix>\b[a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s@/]+@}i
 
     # Claves cuyo valor no se recorta a {Configuration#max_value_chars}: el diagnóstico de la línea.
     UNTRUNCATED_KEYS = %w[message body].freeze
@@ -71,6 +74,7 @@ module ExisRay
     def sanitize_text(text)
       text = text.scrub
       text = text.gsub(AUTH_SCHEME) { "#{Regexp.last_match[:scheme]} #{FILTERED}" }
+      text = text.gsub(URL_CREDENTIALS) { "#{Regexp.last_match[:prefix]}#{FILTERED}@" }
       text.gsub(KV_IN_TEXT) do
         match = Regexp.last_match
         sensitive?(match[:key]) ? "#{match[:key]}#{match[:sep]}#{FILTERED}" : match[0]
