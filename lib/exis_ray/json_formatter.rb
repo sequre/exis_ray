@@ -31,12 +31,6 @@ module ExisRay
     CONTEXT_KEYS = %w[time level severity_number service service_version deployment_environment request_id
                       root_id trace_id sidekiq_job task source user_id isp_id correlation_id tags].freeze
 
-    # Claves que se recortan por último para cumplir el tope de línea, conservando el principio: el diagnóstico.
-    # Nunca se reemplazan enteras. El orden es el del recorte, y el primero se lleva todo el exceso: el mensaje va
-    # antes que el stacktrace porque suele ser el grande y su principio alcanza; el stacktrace es chico (20 frames)
-    # y recortado primero desaparecía entero (medido con un rechazo de AFIP de 8 KB). `event` va al final.
-    DIAGNOSTIC_KEYS = %w[body message error_message exception.message exception.stacktrace event].freeze
-
     # Mapeo de severity_text OTel a SeverityNumber del Log Data Model.
     # https://opentelemetry.io/docs/specs/otel/log/data-model/#field-severitynumber
     SEVERITY_NUMBER = {
@@ -106,7 +100,7 @@ module ExisRay
     end
 
     def replace_largest_fields(payload, max)
-      sizes = (payload.keys - CONTEXT_KEYS - DIAGNOSTIC_KEYS).to_h { |key| [key, generate_value(payload[key]).bytesize] }
+      sizes = (payload.keys - CONTEXT_KEYS - LogSanitizer::DIAGNOSTIC_KEYS).to_h { |key| [key, generate_value(payload[key]).bytesize] }
       total = generate(payload).bytesize
       sizes.sort_by { |_, size| -size }.each do |key, size|
         break if total <= max
@@ -120,13 +114,13 @@ module ExisRay
     end
 
     def shrink_diagnostic_fields(payload, max)
-      (DIAGNOSTIC_KEYS & payload.keys).each do |key|
+      (LogSanitizer::DIAGNOSTIC_KEYS & payload.keys).each do |key|
         excess = generate(payload).bytesize - max
         break if excess <= 0
 
         value = payload[key].is_a?(String) ? payload[key] : generate_value(payload[key])
         keep = [value.bytesize - excess - 64, 0].max
-        payload[key] = "#{value.byteslice(0, keep).scrub("")}…[TRUNCATED size=#{value.bytesize}]"
+        payload[key] = LogSanitizer.truncate_bytes(value, keep)
       end
     end
 
@@ -230,7 +224,7 @@ module ExisRay
       end
       return if fields.nil? || fields.empty?
 
-      payload.merge!(sanitizer.call(cast_deep(fields)))
+      payload.merge!(cast_deep(sanitizer.call(fields)))
     end
 
     # Inyecta cualquier etiqueta nativa (tags) de Rails que esté presente en el hilo actual.
@@ -259,7 +253,7 @@ module ExisRay
     # @return [void]
     def process_message(payload, msg, sanitizer)
       if msg.is_a?(Hash)
-        payload.merge!(sanitizer.call(cast_deep(msg)))
+        payload.merge!(cast_deep(sanitizer.call(msg)))
       elsif msg.is_a?(String) && kv_string?(msg)
         parsed = parse_kv_string(msg)
         parsed.empty? ? payload[:body] = sanitizer.call(msg) : payload.merge!(sanitizer.call(parsed))
@@ -301,21 +295,15 @@ module ExisRay
     # Castea a número o a objeto JSON los strings de un Hash o un Array, recursivamente (lo que hacía el filtro
     # de 0.11.1 al recorrer el mensaje).
     #
-    # Con los mismos topes de profundidad y de nodos que el sanitizer: lo que pasa se deja sin castear, y lo
-    # recorta el sanitizer después. El presupuesto va como argumento porque el formatter se comparte entre hilos.
+    # Corre sobre la salida del sanitizer, que ya tiene topes de profundidad y de nodos: por eso no los repite.
     #
     # @param obj [Object]
     # @param key [String, Symbol, nil]
-    # @param depth [Integer]
-    # @param budget [Array<Integer>] nodos que quedan por recorrer, compartido por toda la recursión.
     # @return [Object]
-    def cast_deep(obj, key = nil, depth = 0, budget = [ExisRay::LogSanitizer::MAX_NODES])
-      budget[0] -= 1
-      return obj if depth > ExisRay::LogSanitizer::MAX_DEPTH || budget[0].negative?
-
+    def cast_deep(obj, key = nil)
       case obj
-      when Hash then obj.to_h { |k, v| [k, cast_deep(v, k, depth + 1, budget)] }
-      when Array then obj.map { |element| cast_deep(element, key, depth + 1, budget) }
+      when Hash then obj.to_h { |k, v| [k, cast_deep(v, k)] }
+      when Array then obj.map { |element| cast_deep(element, key) }
       when String then cast_value(key, obj)
       else obj
       end

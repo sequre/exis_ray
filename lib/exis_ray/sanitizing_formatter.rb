@@ -47,12 +47,8 @@ module ExisRay
 
     def sanitize(msg)
       sanitizer = ExisRay::LogSanitizer.new(ExisRay.configuration)
-      clean = case msg
-              when String then sanitizer.call(msg)
-              when Exception then sanitizer.call("#{msg.message} (#{msg.class})\n#{(msg.backtrace || []).join("\n")}")
-              else sanitizer.call(msg)
-              end
-      limit(clean)
+      msg = "#{msg.message} (#{msg.class})\n#{(msg.backtrace || []).join("\n")}" if msg.is_a?(Exception)
+      limit(sanitizer.call(msg))
     end
 
     # Tope de {Configuration#max_line_bytes}: recorta el texto en un borde UTF-8 válido.
@@ -61,7 +57,7 @@ module ExisRay
       text = msg.is_a?(String) ? msg : msg.inspect
       return msg if text.bytesize <= max
 
-      "#{text.byteslice(0, max - 64).scrub("")}…[TRUNCATED size=#{text.bytesize}]"
+      LogSanitizer.truncate_bytes(text, max - 64)
     end
   end
 end

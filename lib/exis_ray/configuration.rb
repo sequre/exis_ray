@@ -85,8 +85,8 @@ module ExisRay
     attr_accessor :unfiltered_keys
 
     # @!attribute [rw] max_value_chars
-    #   @return [Integer] Caracteres por valor string antes de recortarlo. No aplica a `message`, `body`
-    #   ni `exception.*`. Default 500.
+    #   @return [Integer] Caracteres por valor string antes de recortarlo. No aplica al diagnóstico
+    #   ({ExisRay::LogSanitizer::DIAGNOSTIC_KEYS}). Default 500.
     attr_accessor :max_value_chars
 
     # @!attribute [rw] max_array_items

@@ -15,7 +15,7 @@ module ExisRay
   # - un string con JSON adentro se parsea, se tapa y se vuelve a escribir como string.
   #
   # Límites, después de tapar: {Configuration#max_value_chars} por string (salvo las claves de
-  # {UNTRUNCATED_KEYS}), {Configuration#max_array_items} por array, y un string de más de
+  # {DIAGNOSTIC_KEYS}), {Configuration#max_array_items} por array, y un string de más de
   # {Configuration#max_traverse_bytes} se reemplaza entero sin recorrerlo. El tope por línea lo aplica cada
   # formatter, porque depende de cómo escribe la línea.
   class LogSanitizer
@@ -51,8 +51,12 @@ module ExisRay
     # es inválida.
     URL_CREDENTIALS = %r{(?<prefix>\b[a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s/]+@}i
 
-    # Claves cuyo valor no se recorta a {Configuration#max_value_chars}: el diagnóstico de la línea.
-    UNTRUNCATED_KEYS = %w[message body error_message].freeze
+    # El diagnóstico de la línea: no se recorta a {Configuration#max_value_chars}, y cuando la línea pasa de
+    # {Configuration#max_line_bytes} se recorta último, conservando el principio, en este orden. El primero se
+    # lleva todo el exceso: el mensaje va antes que el stacktrace porque suele ser el grande y su principio
+    # alcanza; el stacktrace es chico (20 frames) y recortado primero desaparecía entero (medido con un rechazo
+    # de AFIP de 8 KB). `event` va al final: identifica la línea.
+    DIAGNOSTIC_KEYS = %w[body message error_message exception.message exception.stacktrace event].freeze
 
     # Profundidad y cantidad de nodos que se recorren; lo que pasa se reemplaza por un marcador.
     MAX_DEPTH = 20
@@ -71,6 +75,15 @@ module ExisRay
     def call(obj)
       @nodes = 0
       walk(obj, nil, 0)
+    end
+
+    # Recorta un texto a `bytes` en un borde UTF-8 válido y le agrega el marcador con el tamaño original.
+    #
+    # @param text [String]
+    # @param bytes [Integer]
+    # @return [String]
+    def self.truncate_bytes(text, bytes)
+      "#{text.byteslice(0, bytes).scrub("")}…[TRUNCATED size=#{text.bytesize}]"
     end
 
     # @param key [String, Symbol]
@@ -176,10 +189,7 @@ module ExisRay
 
     # El mensaje entero (clave nil) tampoco se recorta acá: lo limita el tope de línea.
     def untruncated?(key)
-      return true if key.nil?
-
-      name = key.to_s
-      UNTRUNCATED_KEYS.include?(name) || name.start_with?("exception")
+      key.nil? || DIAGNOSTIC_KEYS.include?(key.to_s)
     end
   end
 end
