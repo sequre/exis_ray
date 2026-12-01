@@ -82,7 +82,9 @@ RSpec.describe ExisRay::LogSanitizer do
     end
 
     it "tapa CLAVE=VALOR, CLAVE: VALOR y CLAVE => VALOR" do
-      expect(sanitizer.sanitize_text("DB_PASSWORD=abc LOG_LEVEL=info")).to eq("DB_PASSWORD=[FILTERED] LOG_LEVEL=info")
+      expect(sanitizer.sanitize_text("LOG_LEVEL=info DB_PASSWORD=abc x=1")).to eq("LOG_LEVEL=info DB_PASSWORD=[FILTERED] x=1")
+      # Al principio del string es una asignación entera (un elemento de Env): se tapa hasta el final.
+      expect(sanitizer.sanitize_text("DB_PASSWORD=abc LOG_LEVEL=info")).to eq("DB_PASSWORD=[FILTERED]")
       expect(sanitizer.sanitize_text("a.b-token: zz other=1")).to eq("a.b-token: [FILTERED] other=1")
       expect(sanitizer.sanitize_text("api_key => qq y")).to eq("api_key => [FILTERED] y")
     end
@@ -167,6 +169,18 @@ RSpec.describe ExisRay::LogSanitizer do
       expect(sanitizer.sanitize_text("Authorization: Token abc123def")).not_to include("abc123def")
       expect(sanitizer.sanitize_text("password=ab,cd;ef")).to eq("password=[FILTERED]")
       expect(sanitizer.sanitize_text('auth => {"user" => "SECRET"} next=1')).to eq("auth => [FILTERED] next=1")
+    end
+
+    it "tapa hasta el final un string que es entero una asignación sensible (un elemento de Env)" do
+      env = ["SSL_SECRET=-----BEGIN PRIVATE KEY-----\nMIIEv\n-----END PRIVATE KEY-----", "API_TOKEN=abc def",
+             "RAILS_LOG_LEVEL=info"]
+
+      expect(sanitizer.call({ "Env" => env }))
+        .to eq({ "Env" => ["SSL_SECRET=[FILTERED]", "API_TOKEN=[FILTERED]", "RAILS_LOG_LEVEL=info"] })
+    end
+
+    it "no tapa de más un texto que no arranca con una asignación sensible" do
+      expect(sanitizer.sanitize_text("login ok token=abc user=ana")).to eq("login ok token=[FILTERED] user=ana")
     end
 
     it "tapa un Symbol como un string (F2)" do

@@ -39,6 +39,11 @@ module ExisRay
       )
     REGEX
 
+    # Un string que es entero una asignación `NOMBRE=valor` (el nombre sin espacios), como un elemento del `Env` de
+    # Docker. Con un nombre sensible se tapa hasta el final: el valor puede tener espacios o varias líneas (una
+    # clave PEM). Es la regla que tenía `docker-swarm` antes de delegar el filtro en exis_ray (ADR-131).
+    ASSIGNMENT = /\A(?<key>[^=\s]+)=/
+
     # Lo que tiene que aparecer en el texto para que un `CLAVE=VALOR` o {AUTH_SCHEME} puedan coincidir.
     KV_ANCHOR = /=|:/
     AUTH_ANCHOR = /bearer|basic/i
@@ -134,8 +139,11 @@ module ExisRay
     # @param text [String]
     # @return [String]
     def sanitize_text(text)
-      # Cada pasada se saltea si su ancla no está: buscar un literal es mucho más barato que recorrer la regex.
       text = text.scrub
+      assignment = text.match(ASSIGNMENT)
+      return "#{assignment[:key]}=#{FILTERED}" if assignment && sensitive?(assignment[:key])
+
+      # Cada pasada se saltea si su ancla no está: buscar un literal es mucho más barato que recorrer la regex.
       text = text.gsub(AUTH_SCHEME) { "#{Regexp.last_match[:scheme]} #{FILTERED}" } if text.match?(AUTH_ANCHOR)
       text = text.gsub(URL_CREDENTIALS) { "#{Regexp.last_match[:prefix]}#{FILTERED}@" } if text.include?("://")
       mask_key_values(text)

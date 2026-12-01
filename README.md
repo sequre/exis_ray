@@ -426,6 +426,7 @@ exis_ray es el único lugar que tapa y limita lo que se loguea (ADR-131): las ge
 - Por default, toda clave que **contiene** `password`, `pass`, `passwd`, `secret`, `token`, `api_key` o `auth`, sin distinguir mayúsculas. Se tapa el valor entero, aunque sea un Hash o un Array.
 - Lo mismo dentro de un string: `clave=valor`, `clave: valor`, `clave => valor`, `"clave" => valor` (un `Hash#inspect`) y `a[clave]=valor` (una query); también el valor de `Bearer`/`Basic` y la clave de una URL `esquema://usuario:clave@host`. Un string con JSON adentro se parsea, se tapa y se vuelve a escribir.
 - En un string, el valor sensible se tapa **entero**: entre comillas, un `{…}`/`[…]` balanceado, o hasta el próximo espacio, con el esquema de `Authorization` incluido (`Token abc`). Por eso en `a=1&token=x&b=2` también se tapa `&b=2`: se tapa de más antes que dejar ver una parte.
+- Un string que es **entero** una asignación con nombre sensible (un elemento de `Env` de Docker: `SSL_SECRET=<clave PEM de varias líneas>`) se tapa hasta el final, aunque el valor tenga espacios o saltos de línea. Por eso una línea que **arranca** con `token=x …` se tapa entera después del `=`.
 
 Cada servicio ajusta el default por nombre exacto:
 
