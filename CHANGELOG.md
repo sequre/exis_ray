@@ -6,6 +6,7 @@
 - **`ExisRay::SanitizingFormatter`** y **`ExisRay.install_log_formatter`**: en modo `:text` el Railtie envuelve el formatter que ya tenían el logger de Rails y el de Sidekiq, para tapar y limitar sin cambiar el formato de la línea.
 
 ### Cambios de comportamiento — revisar antes de actualizar
+- **El default tapa más claves:** además de `password|pass|passwd|secret|token|api_key|auth`, ahora `credential`, `private_key`, `csrf` y `session_id`, y `api_key`/`private_key`/`session_id` también con guion (`X-Api-Key`). Es lo que tapaban `bug_bunny` y `docker-swarm`, que dejan de tapar (ADR-131): sin esto, al actualizarlas esas claves saldrían en claro. Un campo como `credential_type` pasa a salir tapado (se destapa con `unfiltered_keys`).
 - **El modo `:text` ahora tapa y limita.** Antes no filtraba nada.
 - **El texto libre se tapa** (el `body` en JSON y toda línea en texto): `clave=valor`, `clave: valor`, `clave => valor`, `"clave" => valor`, `a[clave]=valor`, `Bearer`/`Basic` y la clave de una URL `esquema://usuario:clave@host`. El valor sensible se tapa entero, hasta el próximo espacio: en `a=1&token=x&b=2` también se tapa `&b=2`. Un string que es entero una asignación sensible (un elemento de `Env`) se tapa hasta el final, aunque tenga espacios o varias líneas: una línea que arranca con `token=x …` queda `token=[FILTERED]`. Antes sólo se filtraban las claves de un Hash y de un string `clave=valor`.
 - **Una clave sensible tapa su valor entero.** Antes, si el valor era un Hash se recorría y sus hijos no sensibles quedaban visibles (`auth: {user:, provider:}`), y si era un Array se tapaba elemento por elemento.
@@ -17,7 +18,7 @@
 - Con un formatter `proc`, `logger.tagged(...)` sin bloque levantaba `ArgumentError` una vez envuelto: `SanitizingFormatter#initialize_clone` no le pasa `freeze:` a `Proc#clone`.
 
 ### Rendimiento
-- `bin/benchmark-log-sanitizer` mide el p99 por línea: 0,05–0,22 ms en los mensajes típicos (respuesta del Swarm, `clave=valor`, anidado), 0,55 ms en 64 KB sin pares y 4,49 ms en el peor caso medido (64 KB con 8.000 pares `clave=valor`).
+- `bin/benchmark-log-sanitizer` mide el p99 por línea: 0,04–0,29 ms en los mensajes típicos (respuesta del Swarm, `clave=valor`, anidado), 0,60 ms en 64 KB sin pares y 5,81 ms en el peor caso medido (64 KB con 8.000 pares `clave=valor`).
 
 ## [0.11.1] - 2026-06-29
 

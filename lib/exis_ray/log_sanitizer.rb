@@ -22,8 +22,11 @@ module ExisRay
     # Marcador de un valor tapado.
     FILTERED = "[FILTERED]"
 
-    # El default de qué se tapa, por "contiene" (el de exis_ray 0.11.1).
-    DEFAULT_SENSITIVE = /password|pass|passwd|secret|token|api_key|auth/i
+    # El default de qué se tapa, por "contiene": el de exis_ray 0.11.1 más lo que tapaban bug_bunny y docker-swarm
+    # antes de delegarle el filtro a exis_ray (ADR-131), así ningún servicio pierde protección al actualizar.
+    # `[_-]` porque una clave puede venir como header (`X-Api-Key`) o como símbolo (`api_key`). El `data` de
+    # docker-swarm no está: es un falso positivo en casi todo, y lo declara cada servicio en `filtered_keys`.
+    DEFAULT_SENSITIVE = /password|pass|passwd|secret|token|api[_-]key|auth|credential|private[_-]key|csrf|session[_-]id/i
 
     # El valor de un `CLAVE=VALOR` con clave sensible, entero: entre comillas, un `{…}` o `[…]` balanceado (un
     # `Hash#inspect`), o hasta un espacio (sin cortar en `,` ni `&`: tapa de más antes que dejar ver una parte).

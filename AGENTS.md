@@ -176,7 +176,7 @@ ExisRay.configuration.json_logs?                # => true/false
 
 ### Seguridad
 
-- Claves sensibles → `[FILTERED]`: el default por "contiene" (`password|pass|passwd|secret|token|api_key|auth`) más `filtered_keys` del servicio, menos `unfiltered_keys`; también dentro de strings. Topes por valor, array y línea. Detalle: `README.md` §*Filtrado y topes de los logs*
+- Claves sensibles → `[FILTERED]`: el default por "contiene" (`LogSanitizer::DEFAULT_SENSITIVE`: el de 0.11.1 más `credential`, `private_key`, `csrf`, `session_id`, con `_` o `-`) más `filtered_keys` del servicio, menos `unfiltered_keys`; también dentro de strings. Topes por valor, array y línea. Detalle: `README.md` §*Filtrado y topes de los logs*
 - Nunca loguear PII. Solo `user_id`, `isp_id`
 
 ### Source válidos

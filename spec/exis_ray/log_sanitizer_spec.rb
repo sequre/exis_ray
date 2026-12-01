@@ -183,6 +183,15 @@ RSpec.describe ExisRay::LogSanitizer do
       expect(sanitizer.sanitize_text("login ok token=abc user=ana")).to eq("login ok token=[FILTERED] user=ana")
     end
 
+    it "tapa en el default lo que tapaban bug_bunny y docker-swarm (unión de sus listas)" do
+      keys = %w[X-Api-Key api-key credential credentials private_key private-key csrf session_id session-id]
+
+      keys.each do |key|
+        expect(sanitizer.sensitive?(key)).to be(true), key
+        expect(sanitizer.sanitize_text("#{key}: v1 n=1")).to eq("#{key}: [FILTERED] n=1"), key
+      end
+    end
+
     it "tapa un Symbol como un string (F2)" do
       expect(sanitizer.call({ note: :"password=SECRET" }).to_s).not_to include("SECRET")
     end
