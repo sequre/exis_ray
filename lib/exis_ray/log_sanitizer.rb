@@ -25,14 +25,16 @@ module ExisRay
     # El default de qué se tapa, por "contiene" (el de exis_ray 0.11.1).
     DEFAULT_SENSITIVE = /password|pass|passwd|secret|token|api_key|auth/i
 
-    # `CLAVE=VALOR`, `CLAVE: VALOR` o `CLAVE => VALOR` dentro de un string. El valor va entre comillas o corta
-    # en un espacio o en un delimitador (`&`, `,`, `;`, `}`, `]`, comillas), así `a=1&token=x` tapa sólo `x`.
+    # `CLAVE=VALOR`, `CLAVE: VALOR` o `CLAVE => VALOR` dentro de un string. La clave puede ir entre comillas o
+    # corchetes (`"password" => "x"` de un `Hash#inspect`, `user[password]=x` de una query). El valor va entre
+    # comillas o corta en un espacio o en un delimitador (`&`, `,`, `;`, `}`, `]`, comillas), así `a=1&token=x`
+    # tapa sólo `x`.
     #
     # Para que el costo sea lineal, la clave sólo empieza en el borde de una palabra y se toma entera sin volver
     # atrás (`*+`): sin eso, un string largo sin separador costaba tiempo cuadrático (medido: 5,6 ms sobre 64 KB;
     # así, 2,3 ms).
     KV_IN_TEXT = /
-      (?<![\w.-])(?<key>\w[\w.-]*+)
+      (?<![\w.-])(?<key>\w[\w.-]*+)(?<close>["'\]]?)
       (?<sep>\s*(?:=>|=|:)\s*)
       (?<value>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&,;"'}\]]+)
     /x
@@ -50,7 +52,7 @@ module ExisRay
     URL_CREDENTIALS = %r{(?<prefix>\b[a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s/]+@}i
 
     # Claves cuyo valor no se recorta a {Configuration#max_value_chars}: el diagnóstico de la línea.
-    UNTRUNCATED_KEYS = %w[message body].freeze
+    UNTRUNCATED_KEYS = %w[message body error_message].freeze
 
     # Profundidad y cantidad de nodos que se recorren; lo que pasa se reemplaza por un marcador.
     MAX_DEPTH = 20
@@ -103,7 +105,7 @@ module ExisRay
 
       text.gsub(KV_IN_TEXT) do
         match = Regexp.last_match
-        head = "#{match[:key]}#{match[:sep]}"
+        head = "#{match[:key]}#{match[:close]}#{match[:sep]}"
         sensitive?(match[:key]) ? "#{head}#{FILTERED}" : "#{head}#{mask_key_values(match[:value])}"
       end
     end

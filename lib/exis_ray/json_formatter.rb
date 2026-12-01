@@ -31,9 +31,11 @@ module ExisRay
     CONTEXT_KEYS = %w[time level severity_number service service_version deployment_environment request_id
                       root_id trace_id sidekiq_job task source user_id isp_id correlation_id tags].freeze
 
-    # Claves que se recortan por último para cumplir el tope de línea: el diagnóstico, en este orden (`event`
-    # al final: es lo que identifica la línea).
-    DIAGNOSTIC_KEYS = %w[body message event].freeze
+    # Claves que se recortan por último para cumplir el tope de línea, conservando el principio: el diagnóstico.
+    # Nunca se reemplazan enteras. El orden es el del recorte, y el primero se lleva todo el exceso: el mensaje va
+    # antes que el stacktrace porque suele ser el grande y su principio alcanza; el stacktrace es chico (20 frames)
+    # y recortado primero desaparecía entero (medido con un rechazo de AFIP de 8 KB). `event` va al final.
+    DIAGNOSTIC_KEYS = %w[body message error_message exception.message exception.stacktrace event].freeze
 
     # Mapeo de severity_text OTel a SeverityNumber del Log Data Model.
     # https://opentelemetry.io/docs/specs/otel/log/data-model/#field-severitynumber

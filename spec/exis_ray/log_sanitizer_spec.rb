@@ -122,6 +122,29 @@ RSpec.describe ExisRay::LogSanitizer do
       expect(sanitizer.sanitize_text('{password: "SECRET"}')).to eq("{password: [FILTERED]}")
     end
 
+    it "tapa una clave entre comillas (Hash#inspect) o entre corchetes (query)" do
+      inspected = { "user" => { "password" => "S3cr3t" } }.inspect
+
+      expect(sanitizer.sanitize_text("params=#{inspected}")).to eq('params={"user" => {"password" => [FILTERED]}}')
+      expect(sanitizer.sanitize_text("POST /login?user[password]=S3cr3t&x=1"))
+        .to eq("POST /login?user[password]=[FILTERED]&x=1")
+      expect(sanitizer.sanitize_text("opts={'token' => 'abc'}")).to eq("opts={'token' => [FILTERED]}")
+    end
+
+    it "respeta unfiltered_keys también con la clave entre comillas (el password de PPPoE)" do
+      config.unfiltered_keys = %w[password]
+
+      expect(sanitizer.sanitize_text('params={"password" => "pppoe123"} token=t'))
+        .to eq('params={"password" => "pppoe123"} token=[FILTERED]')
+    end
+
+    it "deja ver el password de PPPoE de una fila de radcheck (viaja como attribute/value)" do
+      rad_check = { "username" => "cli1", "attribute" => "Cleartext-Password", "value" => "pppoe123" }
+
+      expect(sanitizer.call(rad_check)).to eq(rad_check)
+      expect(sanitizer.sanitize_text("rad_check=#{rad_check.inspect}")).to eq("rad_check=#{rad_check.inspect}")
+    end
+
     it "no altera una línea normal de Rails" do
       line = "Completed 200 OK in 5ms (Views: 1.2ms | ActiveRecord: 0.5ms)"
 
@@ -132,6 +155,10 @@ RSpec.describe ExisRay::LogSanitizer do
   describe "#call: recorrido y límites" do
     it "no recorta el mensaje entero (un String en la raíz)" do
       expect(sanitizer.call("x" * 600)).to eq("x" * 600)
+    end
+
+    it "no recorta error_message (la clave legacy de exception.message)" do
+      expect(sanitizer.call({ "error_message" => "x" * 600 })).to eq({ "error_message" => "x" * 600 })
     end
 
     it "recorta un valor string a max_value_chars" do

@@ -579,6 +579,27 @@ RSpec.describe ExisRay::JsonFormatter do
         expect(line.bytesize).to be <= 8192
       end
 
+      it "recorta exception.message conservando el principio, en vez de reemplazarlo entero" do
+        message = "AFIP rechazó: #{"detalle " * 1_200}"
+        line = line_for({ event: "job_failed", "exception.type" => "Savon::SOAPFault", "exception.message" => message })
+        result = JSON.parse(line)
+
+        expect(result["exception.message"]).to start_with("AFIP rechazó: detalle")
+        expect(result["exception.message"]).to end_with("…[TRUNCATED size=#{message.bytesize}]")
+        expect(line.bytesize).to be <= 8192
+      end
+
+      it "con mensaje y stacktrace juntos, recorta el mensaje y conserva los frames" do
+        stack = Array.new(20) { |i| "/app/app/services/billing/afip/invoice_issuer_#{i}.rb:#{i}:in `issue`" }.join("\n")
+        line = line_for({ event: "job_failed", "exception.message" => "AFIP rechazó: #{"detalle " * 1_000}",
+                          "exception.stacktrace" => stack })
+        result = JSON.parse(line)
+
+        expect(result["exception.stacktrace"]).to eq(stack)
+        expect(result["exception.message"]).to start_with("AFIP rechazó: detalle")
+        expect(line.bytesize).to be <= 8192
+      end
+
       it "no toca una línea que entra" do
         line = line_for({ event: "e", note: "n" })
 
