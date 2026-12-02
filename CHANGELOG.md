@@ -1,4 +1,4 @@
-## [Unreleased]
+## [1.0.0] - 2026-12-02
 
 ### Nuevas funcionalidades
 - **El filtro de los logs vive sólo en exis_ray y lo ajusta cada servicio** (#23, ADR-131): `config.filtered_keys` suma claves al default, por nombre exacto (BCM y BMS: `%w[data]`); `config.unfiltered_keys` destapa un falso positivo del default (p. ej. `author`), de a una clave. Una clave en las dos listas se tapa. — @gedera

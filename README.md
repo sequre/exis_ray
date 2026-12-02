@@ -67,6 +67,7 @@ Artefactos de detalle (RFC-008 — el contrato y el significado viven acá; este
 | Configuración | [`docs/config/configuracion.md`](docs/config/configuracion.md) — opciones de `ExisRay.configure`, `HOSTNAME` e inyecciones del Railtie al host | inventario base + enriquecimiento §f |
 | Test | [`docs/test/testing.md`](docs/test/testing.md) — suites RSpec, fixtures y coverage | piloto RFC-013 |
 | Interfaz | [`docs/interface/interface.md`](docs/interface/interface.md) — superficie Ruby pública (símbolo · tipo · firma) | completa (consumer-facing) |
+| Release | [`docs/release/release.md`](docs/release/release.md) — cómo se publica (tag `v*` → RubyGems) | desde 1.0.0 |
 | Datos · Operaciones · Eventos · Consumidas | — | n/a (gema sin DB, no expone superficie propia ni consume servicios) |
 | Topología · Release · Errores | — | pendiente (ver mapa de cobertura en `AGENTS.md`) |
 
