@@ -30,8 +30,6 @@ Gema de tracing/observabilidad. Configuración pública vía `ExisRay.configure 
 | `log_subscriber_class` | String/nil | no | `nil` | code-default | `configuration.rb:81` | no |
 | `service_version` | String/nil | no | `derived(Rails config.version ∥ config.x.version)` | derived | `configuration.rb:82,93-111` | no |
 | `deployment_environment` | String/nil | no | `derived(Rails.env)` | derived | `configuration.rb:83,113-117` | no |
-| `emit_legacy_exception_keys` | Boolean | no | `true` | code-default | `configuration.rb:84` | no |
-| `emit_legacy_path_key` | Boolean | no | `true` | code-default | `configuration.rb:85` | no |
 | `filtered_keys` | Array<String, Symbol>/nil | no | `nil` | code-default | `configuration.rb:117`, `log_sanitizer.rb` `#sensitive?` | no |
 | `unfiltered_keys` | Array<String, Symbol>/nil | no | `nil` | code-default | `configuration.rb:118`, `log_sanitizer.rb` `#sensitive?` | no |
 | `max_value_chars` | Integer | no | `500` | code-default | `configuration.rb:119`, `log_sanitizer.rb` `#truncate` | no |
@@ -112,10 +110,7 @@ Gema de tracing/observabilidad. Configuración pública vía `ExisRay.configure 
 
 ### f.5 Feature-flags de migración OTel (transitorios)
 
-| var | categoría | failure-mode | side-effect | scope-override | business-reason / definición |
-|---|---|---|---|---|---|
-| `emit_legacy_exception_keys` | feature-flag | silent-default (`true` → emite `error_class`/`error_message` además de `exception.*`) | per-request en error (`log_subscriber.rb:156`, `task_monitor.rb:138`) | boot-only | flag transitorio ventana OTel v1.0. **Ramp:** partial (default `true`). **Cleanup:** cuando dashboards/alertas/queries migren a `exception.*`. Roadmap: default `false` en v0.12.0, removido en v1.0 |
-| `emit_legacy_path_key` | feature-flag | silent-default (`true` → emite `path` además de `url.path`) | per-request (`log_subscriber.rb:115`) | boot-only | flag transitorio. **Ramp:** partial. **Cleanup:** cuando consumers migren a `url.path`. Roadmap: default `false` en v0.12.0, removido en v1.0 |
+No queda ninguno: `emit_legacy_exception_keys` y `emit_legacy_path_key` se borraron en 0.12.0, junto con las claves `error_class`, `error_message` y `path`.
 
 ### f.6 Identidad de pod (`HOSTNAME`)
 
@@ -142,7 +137,6 @@ Las lee `ExisRay::LogSanitizer`, que usan los dos formatters (json y texto). Se 
 
 - `log_format=:json` (vía `json_logs?`) ramifica la aplicabilidad de **`log_subscriber_class`** (inerte en `:text` — `install!` solo corre en modo json) y elige el formatter de Rails y de Sidekiq (`ExisRay.install_log_formatter`, `railtie.rb:56,121`): `JsonFormatter` en json, `SanitizingFormatter` sobre el que ya tenían en texto.
 - `filtered_keys` le gana a `unfiltered_keys`: una clave en las dos listas se tapa.
-- `emit_legacy_exception_keys` / `emit_legacy_path_key` ramifican **qué keys se emiten** en el log, no la aplicabilidad de otras vars.
 
 ## 3. Inferencias
 

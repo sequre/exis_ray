@@ -374,7 +374,6 @@ config.logger.formatter = ExisRay::JsonFormatter
 | `event` | String | Siempre `"http_request"` |
 | `method` | String | Verbo HTTP |
 | `url.path` | String | URL concreta del request (OTel v1.0). Siempre presente |
-| `path` | String | Alias legacy de `url.path`. Solo si `config.emit_legacy_path_key` (default `true`, deprecado) |
 | `http_route` | String | Template (ej: `/users/:id`). Baja cardinalidad para dashboards. En endpoints sin params coincide en valor con `url.path` — la dupe es semánticamente esperada (concrete vs template) |
 | `format` | Symbol/String | `html`, `json`, etc. |
 | `controller` | String | Class name del controller |
@@ -386,34 +385,13 @@ config.logger.formatter = ExisRay::JsonFormatter
 | `db_runtime_s` | Float\|nil | Solo si ActiveRecord lo reporta |
 | `user_agent_original` | String | Header `User-Agent` |
 | `server_address` | String | Hostname sin puerto del header `Host` |
-| `error_class`, `error_message` | String | Solo en fallo y si `config.emit_legacy_exception_keys` (default `true`, deprecadas) |
 | `exception.type`, `exception.message`, `exception.stacktrace` | String | Solo en fallo (OTel; stack limitado a 20 líneas) |
 
 Severity del log: `ERROR` si `http_status >= 500`, sino `INFO`.
 
-### Migración OTel — `error_class`/`error_message` → `exception.*`
+### Nombres de OpenTelemetry
 
-Durante la ventana de transición OTel v1.0, `LogSubscriber` y `TaskMonitor` emiten ambos sets de keys en cada log de error. Cuando todos los consumers (dashboards, queries, alertas) hayan migrado a `exception.type`/`exception.message`/`exception.stacktrace`, desactivar los legacy:
-
-```ruby
-ExisRay.configure do |c|
-  c.emit_legacy_exception_keys = false # default: true
-end
-```
-
-Roadmap: default `false` en v0.12.0; flag y legacy keys removidos en v1.0.
-
-### Migración OTel — `path` → `url.path`
-
-`LogSubscriber` emite `url.path` (nombre OTel v1.0) en todos los logs HTTP. Durante la ventana de transición emite también `path` (alias legacy Wispro). Cuando las queries/dashboards/alertas migren a `url.path`, desactivar el legacy:
-
-```ruby
-ExisRay.configure do |c|
-  c.emit_legacy_path_key = false # default: true
-end
-```
-
-Roadmap: default `false` en v0.12.0; flag y key `path` removidos en v1.0.
+Los errores van en `exception.type`, `exception.message` y `exception.stacktrace`, y la URL en `url.path`. Desde 0.12.0 ya no se emiten los nombres viejos (`error_class`, `error_message`, `path`) ni existen los flags `emit_legacy_exception_keys` / `emit_legacy_path_key`.
 
 > **Sobre `url.path` vs `http_route`:** son semánticamente distintos — `url.path` es la URL **concreta** (alta cardinalidad, ej. `/users/42`), `http_route` es el **template** matcheado (baja cardinalidad, ej. `/users/:id`). En endpoints sin params coinciden en valor (ej. `/up`), pero ambos se siguen emitiendo porque cumplen roles distintos en dashboards/queries downstream. La dupe en valor es esperada, no es un bug.
 

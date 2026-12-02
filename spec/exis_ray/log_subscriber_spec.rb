@@ -159,17 +159,7 @@ RSpec.describe ExisRay::LogSubscriber do
       expect(data[:"url.path"]).to eq("/users/42")
     end
 
-    it "emite path (legacy Wispro) junto a url.path cuando emit_legacy_path_key=true (default)" do
-      event = build_event(payload: base_payload)
-
-      data = subscriber.send(:build_payload, event)
-
-      expect(data[:path]).to eq("/users/42")
-      expect(data[:"url.path"]).to eq("/users/42")
-    end
-
-    it "omite path cuando emit_legacy_path_key=false (solo url.path)" do
-      allow(ExisRay.configuration).to receive(:emit_legacy_path_key).and_return(false)
+    it "no emite el alias viejo path, sólo url.path" do
       event = build_event(payload: base_payload)
 
       data = subscriber.send(:build_payload, event)
@@ -282,22 +272,6 @@ RSpec.describe ExisRay::LogSubscriber do
     end
 
     it "inyecta exception.* (keys symbol) cuando el request termina con excepción" do
-      event = build_event(payload: base_payload.merge(
-        status: nil,
-        exception: ["RuntimeError", "something went wrong"]
-      ))
-
-      data = subscriber.send(:build_payload, event)
-
-      expect(data[:"exception.type"]).to eq("RuntimeError")
-      expect(data[:"exception.message"]).to eq("something went wrong")
-      expect(data[:error_class]).to eq("RuntimeError")
-      expect(data[:error_message]).to eq("something went wrong")
-    end
-
-    it "omite error_class/error_message cuando emit_legacy_exception_keys=false" do
-      allow(ExisRay.configuration).to receive(:emit_legacy_exception_keys).and_return(false)
-
       event = build_event(payload: base_payload.merge(
         status: nil,
         exception: ["RuntimeError", "something went wrong"]

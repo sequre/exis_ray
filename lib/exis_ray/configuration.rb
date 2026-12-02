@@ -52,25 +52,6 @@ module ExisRay
     #   @example 'production'
     attr_accessor :deployment_environment
 
-    # @!attribute [rw] emit_legacy_exception_keys
-    #   @return [Boolean] Si true, emite `error_class`/`error_message` junto a `exception.type`/`exception.message`.
-    #   Default `true` durante la ventana de transición OTel v1.0. Setear a `false` cuando todos los
-    #   consumers (dashboards, alertas, queries) hayan migrado a `exception.*` para reducir bytes
-    #   y ruido en logs.
-    #   Aplica a `ExisRay::LogSubscriber` (logs HTTP) y `ExisRay::TaskMonitor` (logs de tasks).
-    #   @example false
-    attr_accessor :emit_legacy_exception_keys
-
-    # @!attribute [rw] emit_legacy_path_key
-    #   @return [Boolean] Si true, `ExisRay::LogSubscriber` emite `path` (nombre legacy Wispro)
-    #   junto a `url.path` (OTel v1.0). Default `true` durante la ventana de transición.
-    #   Setear a `false` cuando los consumers (queries, dashboards, alertas) hayan migrado a
-    #   `url.path` para reducir bytes y ruido en logs.
-    #   Nota: `url.path` y `http_route` son semánticamente distintos (URL concreta vs template);
-    #   coinciden como string solo en endpoints sin params — la dupe es esperada y no se elimina.
-    #   @example false
-    attr_accessor :emit_legacy_path_key
-
     # @!attribute [rw] filtered_keys
     #   @return [Array<String, Symbol>, nil] Claves que se tapan en el log, por nombre exacto y sin distinguir
     #   mayúsculas. Se suman al default ({ExisRay::LogSanitizer::DEFAULT_SENSITIVE}) (ADR-131).
@@ -112,8 +93,6 @@ module ExisRay
       @log_subscriber_class = nil
       @service_version = default_service_version
       @deployment_environment = default_deployment_environment
-      @emit_legacy_exception_keys = true
-      @emit_legacy_path_key = true
       @filtered_keys = nil
       @unfiltered_keys = nil
       @max_value_chars = 500
