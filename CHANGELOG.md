@@ -1,3 +1,27 @@
+## [Unreleased]
+
+### Nuevas funcionalidades
+- **El filtro de los logs vive sólo en exis_ray y lo ajusta cada servicio** (#23, ADR-131): `config.filtered_keys` suma claves al default, por nombre exacto (BCM y BMS: `%w[data]`); `config.unfiltered_keys` destapa un falso positivo del default (p. ej. `author`), de a una clave. Una clave en las dos listas se tapa. — @gedera
+- **Topes configurables:** `max_value_chars` (500), `max_array_items` (100), `max_line_bytes` (8192) y `max_traverse_bytes` (65536). Detalle en `docs/config/configuracion.md` §f.7.
+- **`ExisRay::SanitizingFormatter`** y **`ExisRay.install_log_formatter`**: en modo `:text` el Railtie envuelve el formatter que ya tenían el logger de Rails y el de Sidekiq, para tapar y limitar sin cambiar el formato de la línea.
+
+### Cambios de comportamiento — revisar antes de actualizar
+- **El default tapa más claves:** además de `password|pass|passwd|secret|token|api_key|auth`, ahora `credential`, `private_key`, `csrf` y `session_id`, y `api_key`/`private_key`/`session_id` también con guion (`X-Api-Key`). Es lo que tapaban `bug_bunny` y `docker-swarm`, que dejan de tapar (ADR-131): sin esto, al actualizarlas esas claves saldrían en claro. Un campo como `credential_type` pasa a salir tapado (se destapa con `unfiltered_keys`).
+- **El modo `:text` ahora tapa y limita.** Antes no filtraba nada.
+- **El texto libre se tapa** (el `body` en JSON y toda línea en texto): `clave=valor`, `clave: valor`, `clave => valor`, `"clave" => valor`, `a[clave]=valor`, `Bearer`/`Basic` y la clave de una URL `esquema://usuario:clave@host`. El valor sensible se tapa entero, hasta el próximo espacio: en `a=1&token=x&b=2` también se tapa `&b=2`. Un string que es entero una asignación sensible (un elemento de `Env`) se tapa hasta el final, aunque tenga espacios o varias líneas: una línea que arranca con `token=x …` queda `token=[FILTERED]`. Antes sólo se filtraban las claves de un Hash y de un string `clave=valor`.
+- **Una clave sensible tapa su valor entero.** Antes, si el valor era un Hash se recorría y sus hijos no sensibles quedaban visibles (`auth: {user:, provider:}`), y si era un Array se tapaba elemento por elemento.
+- **Valores y líneas tienen tope.** Un string de más de 500 caracteres se corta con `…[TRUNCATED size=N]`, salvo el mensaje entero y los campos de diagnóstico (`body`, `message`, `error_message`, `exception.message`, `exception.stacktrace`, `event`); un array de más de 100 elementos se corta; una línea JSON de más de 8.192 bytes se achica sin romper el JSON. Antes no había topes. Un dashboard o una consulta que lea un valor largo puede ver el marcador.
+- **Si el formatter falla, la línea no lleva el mensaje:** sale el contexto (tiempo, nivel, servicio, traza, negocio) con `filter_error=<clase>`. Antes salía `body` con los primeros 500 caracteres del mensaje, sin tapar.
+- **Se eliminó `JsonFormatter::SENSITIVE_KEYS`** (era detalle interno; 0 usos en los clones del fleet).
+- **Sólo los nombres de OpenTelemetry:** `LogSubscriber` y `TaskMonitor` ya no emiten `error_class`, `error_message` ni `path`; quedan `exception.type`, `exception.message`, `exception.stacktrace` y `url.path`. Se borraron `config.emit_legacy_exception_keys` y `config.emit_legacy_path_key` (el plan de #15 era borrarlos en 1.0: por eso esta versión es la **1.0.0**). Medido el 2026-12-01 en producción: ningún dashboard provisionado, alerta ni regla lee `error_class`/`error_message`; los 8 dashboards del Grafana viejo que leen `path` son de `wispro_cloud` y los `olt_*`, que no usan exis_ray. Ningún repo clonado del fleet setea esos flags. **Sin medir:** el Grafana en vivo (vision): según lo que le informaron a Gabriel el 2026-12-02, no tiene nada importante y nadie tiene acceso, así que no se va a medir. Un panel armado a mano ahí sobre un servicio con exis_ray que lea esas claves quedaría vacío, sin error. (#23)
+- **A mirar si consumís:** quien setee `emit_legacy_exception_keys` o `emit_legacy_path_key` recibe `NoMethodError` al bootear: borrá esa línea. `error_message` sigue en `DIAGNOSTIC_KEYS` porque los servicios lo siguen escribiendo en su propio código.
+
+### Correcciones
+- Con un formatter `proc`, `logger.tagged(...)` sin bloque levantaba `ArgumentError` una vez envuelto: `SanitizingFormatter#initialize_clone` no le pasa `freeze:` a `Proc#clone`.
+
+### Rendimiento
+- `bin/benchmark-log-sanitizer` mide el p99 por línea: 0,04–0,29 ms en los mensajes típicos (respuesta del Swarm, `clave=valor`, anidado), 0,60 ms en 64 KB sin pares y 5,81 ms en el peor caso medido (64 KB con 8.000 pares `clave=valor`).
+
 ## [0.11.1] - 2026-06-29
 
 ### Documentación

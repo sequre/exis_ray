@@ -10,7 +10,7 @@
 ## 1. Resumen
 
 Estrategia y cobertura de test de la gema (Railtie de observabilidad). Stack:
-**RSpec**, 8 suites / **176** examples, **sin SimpleCov**. Cada componente se
+**RSpec**, 11 suites / **244** examples (conteo con `rspec --dry-run` por archivo, rama de exis_ray#24), **sin SimpleCov**. Cada componente se
 testea **aislado con mocks de Rails** (`stub_const`), no contra una app real.
 Filosofía **test-last + FDD**. Este artefacto es el **suplemento gema** del
 piloto RFC-013: ejercita §j (inyección al host + matrix) y confirma que §k
@@ -20,13 +20,16 @@ piloto RFC-013: ejercita §j (inyección al host + matrix) y confirma que §k
 
 ### a. Hecho verificable
 
-- **Suites:** 8 / **176** examples (todos unit aislados).
+- **Suites:** 11 / **244** examples (todos unit aislados).
 - **Modo:** `railtie`/`library` (no http/worker — es gema).
 - **Factories:** 0 (Structs/doubles inline).
 - **Regresiones post-incidente:** 2 (#9, #12) — **con** comentario de origen
   (§h, convención ya practicada).
 - **% coverage:** `n/a (sin tooling)`.
-- **Inyecciones al host testeadas:** 0 de ~7 (§j) — sin dummy app.
+- **Inyecciones al host testeadas:** 0 de ~7 (§j) — sin dummy app. Lo que sí se testea desde exis_ray#23 es la
+  **decisión** de qué formatter poner (`ExisRay.install_log_formatter`, que el Railtie llama para Rails y Sidekiq),
+  no que el Railtie la llame.
+- **Propiedad:** 1 (`json_formatter_spec.rb`, semilla fija, 200 mensajes al azar: JSON válido, UTF-8, ≤ 8192 bytes).
 - **Matrix:** declarado Ruby ≥2.6 / Rails ≥6; testeado CI **solo 3.4.4** (§j).
 - **Tests de concurrencia:** 0 (§k n/a).
 
@@ -43,7 +46,8 @@ Momento: **test-last**.
 
 | Suite | Nivel | Modo | Nº specs |
 |---|---|---|---|
-| `spec/exis_ray/json_formatter_spec.rb` | unit | library | 54 |
+| `spec/exis_ray/json_formatter_spec.rb` | unit | library | 64 |
+| `spec/exis_ray/log_sanitizer_spec.rb` | unit | library | 46 |
 | `spec/exis_ray/log_subscriber_spec.rb` | unit | railtie | 29 |
 | `spec/exis_ray/tracer_spec.rb` | unit | library | 27 |
 | `spec/exis_ray/configuration_spec.rb` | unit | library | 27 |
@@ -51,6 +55,8 @@ Momento: **test-last**.
 | `spec/exis_ray/reporter_spec.rb` | unit | library | 8 |
 | `spec/exis_ray/task_monitor_spec.rb` | unit | library | 8 |
 | `spec/exis_ray/http_middleware_spec.rb` | unit | railtie | 7 |
+| `spec/exis_ray/sanitizing_formatter_spec.rb` | unit | library | 9 |
+| `spec/exis_ray/install_log_formatter_spec.rb` | unit | railtie | 3 |
 
 Invocación: `bundle exec rake` (RSpec + RuboCop), ~1.2s.
 
@@ -59,7 +65,8 @@ Invocación: `bundle exec rake` (RSpec + RuboCop), ~1.2s.
 | Flujo crítico | Cubierto? | Spec | Fuente del gap |
 |---|---|---|---|
 | Trace propagation (parse X-Ray headers, root_id) | sí | `spec/exis_ray/tracer_spec.rb`, `http_middleware_spec.rb` | — |
-| JSON log formatting + OTel + filtrado sensible | sí | `spec/exis_ray/json_formatter_spec.rb` | — |
+| JSON log formatting + OTel + filtrado sensible | sí | `spec/exis_ray/json_formatter_spec.rb`, `log_sanitizer_spec.rb` | — |
+| Filtrado y topes en modo texto (ADR-131) | sí | `spec/exis_ray/sanitizing_formatter_spec.rb`, `install_log_formatter_spec.rb` | — |
 | LogSubscriber (HTTP status → log level) | sí | `spec/exis_ray/log_subscriber_spec.rb` | — |
 | **Inyección del Railtie en app real** | **no** | — (sin `spec/dummy/`) | inferido — componentes testeados aislados; la inyección (`lib/exis_ray/railtie.rb`) no se ejercita (§j) |
 

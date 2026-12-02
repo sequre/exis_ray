@@ -26,8 +26,10 @@ module ExisRay
     # o valores sin comillas que se extienden hasta el próximo token key= o fin de string.
     KV_PARSE_RE  = /(\w+)=("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:(?!\s+\w+=).)+)/
 
-    # Claves sensibles que deben filtrarse automáticamente según el estándar de Gabriel.
-    SENSITIVE_KEYS = /password|pass|passwd|secret|token|api_key|auth/i
+    # Claves que pone exis_ray y nunca se recortan para cumplir el tope de línea: identifican la línea y su
+    # traza. También son las que quedan si tapar falla.
+    CONTEXT_KEYS = %w[time level severity_number service service_version deployment_environment request_id
+                      root_id trace_id sidekiq_job task source user_id isp_id correlation_id tags].freeze
 
     # Mapeo de severity_text OTel a SeverityNumber del Log Data Model.
     # https://opentelemetry.io/docs/specs/otel/log/data-model/#field-severitynumber
@@ -47,7 +49,24 @@ module ExisRay
     # @param msg [String, Hash, Object] El mensaje a registrar. Puede ser un Hash (inyectado por Lograge) o un String.
     # @return [String] Una cadena en formato JSON terminada con un salto de línea (\n).
     def call(severity, timestamp, _progname, msg)
-      payload = {
+      context = build_context(severity, timestamp)
+      payload = context.dup
+      sanitizer = ExisRay::LogSanitizer.new(ExisRay.configuration)
+      inject_log_fields(payload, sanitizer)
+      process_message(payload, msg, sanitizer)
+
+      limit_line(normalize_keys(payload))
+    rescue StandardError, SystemStackError => e
+      fallback_message(context, severity, timestamp, e)
+    end
+
+    private
+
+    # Lo que exis_ray pone en toda línea: tiempo, nivel, servicio, traza y negocio. No pasa por el sanitizer.
+    #
+    # @return [Hash]
+    def build_context(severity, timestamp)
+      context = {
         time: timestamp&.utc&.iso8601 || Time.now.utc.iso8601,
         level: severity,
         severity_number: SEVERITY_NUMBER[severity],
@@ -55,18 +74,65 @@ module ExisRay
         service_version: service_version,
         deployment_environment: deployment_environment
       }
-
-      inject_tracer_context(payload)
-      inject_business_context(payload)
-      inject_current_tags(payload)
-      process_message(payload, msg)
-
-      "#{JSON.generate(normalize_keys(payload), { ascii_only: false })}\n"
-    rescue StandardError
-      fallback_message(severity, timestamp, msg)
+      inject_tracer_context(context)
+      inject_business_context(context)
+      inject_current_tags(context)
+      context
     end
 
-    private
+    # Escribe la línea con el tope de {Configuration#max_line_bytes}, sin romper el JSON: reemplaza primero los
+    # campos más grandes que no son de contexto ni de diagnóstico, después recorta los de diagnóstico, y si
+    # aun así no entra, deja el contexto con `truncated` (sin `tags` si ni eso entra).
+    #
+    # @param payload [Hash{String => Object}]
+    # @return [String]
+    def limit_line(payload)
+      max = ExisRay.configuration.max_line_bytes
+      line = generate(payload)
+      return line if line.bytesize <= max
+
+      replace_largest_fields(payload, max)
+      shrink_diagnostic_fields(payload, max)
+      line = generate(payload)
+      return line if line.bytesize <= max
+
+      context = payload.slice(*CONTEXT_KEYS).merge("truncated" => true)
+      line = generate(context)
+      line.bytesize <= max ? line : generate(context.except("tags"))
+    end
+
+    def replace_largest_fields(payload, max)
+      sizes = (payload.keys - CONTEXT_KEYS - LogSanitizer::DIAGNOSTIC_KEYS).to_h { |key| [key, generate_value(payload[key]).bytesize] }
+      total = generate(payload).bytesize
+      sizes.sort_by { |_, size| -size }.each do |key, size|
+        break if total <= max
+
+        marker = "[TRUNCATED size=#{size}]"
+        next if marker.bytesize + 2 >= size
+
+        payload[key] = marker
+        total -= size - (marker.bytesize + 2)
+      end
+    end
+
+    def shrink_diagnostic_fields(payload, max)
+      (LogSanitizer::DIAGNOSTIC_KEYS & payload.keys).each do |key|
+        excess = generate(payload).bytesize - max
+        break if excess <= 0
+
+        value = payload[key].is_a?(String) ? payload[key] : generate_value(payload[key])
+        keep = [value.bytesize - excess - 64, 0].max
+        payload[key] = LogSanitizer.truncate_bytes(value, keep)
+      end
+    end
+
+    def generate(payload)
+      "#{JSON.generate(payload, { ascii_only: false })}\n"
+    end
+
+    def generate_value(value)
+      JSON.generate(value, { ascii_only: false })
+    end
 
     # Normaliza todas las claves del payload a strings y deduplica con precedencia
     # "última inserción gana" (developer payload pisa contexto canónico inyectado
@@ -94,23 +160,19 @@ module ExisRay
       ExisRay.configuration.deployment_environment
     end
 
-    # Genera un JSON de fallback cuando el formateo principal falla.
-    # Nunca debe lanzar una excepción.
+    # La línea cuando tapar o escribir falla: el contexto y `filter_error`, nunca el mensaje (ADR-131).
+    # Nunca lanza una excepción.
     #
+    # @param context [Hash, nil] el contexto ya armado, si se llegó a armar.
     # @param severity [String]
     # @param timestamp [Time]
-    # @param msg [Object]
+    # @param error [Exception]
     # @return [String]
-    def fallback_message(severity, timestamp, msg)
-      fallback = {
-        time: timestamp&.utc&.iso8601 || Time.now.utc.iso8601,
-        level: severity,
-        service: ExisRay::Tracer.service_name,
-        body: msg.to_s[0..500]
-      }
-      "#{JSON.generate(fallback)}\n"
+    def fallback_message(context, severity, timestamp, error)
+      base = context || { time: timestamp&.utc&.iso8601 || Time.now.utc.iso8601, level: severity }
+      generate(normalize_keys(base).slice(*CONTEXT_KEYS).merge("filter_error" => error.class.name))
     rescue StandardError
-      "#{JSON.generate({ time: Time.now.utc.iso8601, level: severity, body: "log_error" })}\n"
+      "#{JSON.generate({ time: Time.now.utc.iso8601, level: severity, filter_error: "log_error" })}\n"
     end
 
     # Inyecta los identificadores de trazabilidad distribuida en el payload.
@@ -145,27 +207,26 @@ module ExisRay
       payload[:isp_id]  = curr.isp_id  if curr.respond_to?(:isp_id)  && !curr.isp_id.nil?
 
       payload[:correlation_id] = curr.correlation_id if curr.respond_to?(:correlation_id) && curr.correlation_id
-
-      inject_log_fields(payload, curr)
     end
 
-    # Mergea el resultado de `Current.log_fields` al payload, aplicando el mismo
-    # filtrado de claves sensibles que el resto del formatter. Si la subclass del
-    # host overrideó el hook y revienta, el error se traga: logging nunca debe
-    # afectar el flujo principal.
+    # Mergea el resultado de `Current.log_fields` al payload, tapado por el sanitizer. Si la subclass del host
+    # overrideó el hook y revienta, el error se traga: logging nunca debe afectar el flujo principal.
     #
     # @param payload [Hash]
-    # @param curr [Class] La clase Current configurada por la app host.
+    # @param sanitizer [ExisRay::LogSanitizer]
     # @return [void]
-    def inject_log_fields(payload, curr)
+    def inject_log_fields(payload, sanitizer)
+      curr = ExisRay.current_class
       return unless curr.respond_to?(:log_fields)
 
-      fields = curr.log_fields
+      fields = begin
+        curr.log_fields
+      rescue StandardError
+        nil
+      end
       return if fields.nil? || fields.empty?
 
-      payload.merge!(filter_sensitive_hash(fields))
-    rescue StandardError
-      nil
+      payload.merge!(cast_deep(sanitizer.call(fields)))
     end
 
     # Inyecta cualquier etiqueta nativa (tags) de Rails que esté presente en el hilo actual.
@@ -186,18 +247,20 @@ module ExisRay
     # entre comillas (ej: message="algo salió mal"). Si el String no sigue ese formato, se asigna
     # a la clave `:body` (OpenTelemetry log body).
     #
+    # Todo lo que viene del mensaje pasa por el sanitizer.
+    #
     # @param payload [Hash] El diccionario base del log.
     # @param msg [String, Hash, Object] El mensaje original recibido por el logger.
+    # @param sanitizer [ExisRay::LogSanitizer]
     # @return [void]
-    def process_message(payload, msg)
+    def process_message(payload, msg, sanitizer)
       if msg.is_a?(Hash)
-        # Filtramos las claves del Hash antes del merge
-        payload.merge!(filter_sensitive_hash(msg))
+        payload.merge!(cast_deep(sanitizer.call(msg)))
       elsif msg.is_a?(String) && kv_string?(msg)
         parsed = parse_kv_string(msg)
-        parsed.empty? ? payload[:body] = msg : payload.merge!(parsed)
+        parsed.empty? ? payload[:body] = sanitizer.call(msg) : payload.merge!(sanitizer.call(parsed))
       else
-        payload[:body] = msg.to_s
+        payload[:body] = sanitizer.call(msg.to_s)
       end
     end
 
@@ -231,15 +294,30 @@ module ExisRay
       result
     end
 
-    # Filtra un valor si la clave se considera sensible.
-    # Si no es sensible, intenta castear el valor a número o a objeto JSON si corresponde.
+    # Castea a número o a objeto JSON los strings de un Hash o un Array, recursivamente (lo que hacía el filtro
+    # de 0.11.1 al recorrer el mensaje).
     #
-    # @param key [String, Symbol]
+    # Corre sobre la salida del sanitizer, que ya tiene topes de profundidad y de nodos: por eso no los repite.
+    #
+    # @param obj [Object]
+    # @param key [String, Symbol, nil]
+    # @return [Object]
+    def cast_deep(obj, key = nil)
+      case obj
+      when Hash then obj.to_h { |k, v| [k, cast_deep(v, k)] }
+      when Array then obj.map { |element| cast_deep(element, key) }
+      when String then cast_value(key, obj)
+      else obj
+      end
+    end
+
+    # Castea el valor de un par `clave=valor` a número o a objeto JSON si corresponde. Qué se tapa lo decide
+    # el sanitizer después.
+    #
+    # @param _key [String, Symbol]
     # @param value [Object]
     # @return [Object]
-    def cast_value(key, value)
-      return "[FILTERED]" if key.to_s.match?(SENSITIVE_KEYS)
-
+    def cast_value(_key, value)
       case value
       when /\A\d+\z/ then value.to_i
       when /\A\d+\.\d+\z/ then value.to_f
@@ -259,51 +337,6 @@ module ExisRay
       JSON.parse(value)
     rescue JSON::ParserError
       value
-    end
-
-    # Filtra recursivamente un Hash que contenga claves sensibles.
-    # Maneja valores anidados de tipo Hash o Array.
-    # Detecta referencias circulares para evitar stack overflow.
-    #
-    # @param hash [Hash]
-    # @param visited [Set] IDs de objetos ya visitados para detectar ciclos (O(1) lookup).
-    # @return [Hash]
-    def filter_sensitive_hash(hash, visited = Set.new)
-      return {} if hash.nil?
-      return {} if visited.include?(hash.object_id)
-
-      visited |= Set.new([hash.object_id])
-
-      hash.each_with_object({}) do |(k, v), result|
-        result[k] = case v
-                    when Hash  then filter_sensitive_hash(v, visited)
-                    when Array then filter_sensitive_array(k, v, visited)
-                    else            cast_value(k, v)
-                    end
-      end
-    end
-
-    # Filtra recursivamente los elementos de un Array, propagando la clave padre
-    # para que el filtrado de claves sensibles se aplique a hashes anidados.
-    # Detecta referencias circulares para evitar stack overflow.
-    #
-    # @param key [String, Symbol] Clave padre (para filtrado si el array no contiene hashes).
-    # @param array [Array]
-    # @param visited [Set] IDs de objetos ya visitados para detectar ciclos (O(1) lookup).
-    # @return [Array]
-    def filter_sensitive_array(key, array, visited = Set.new)
-      return [] if array.nil?
-      return [] if visited.include?(array.object_id)
-
-      visited |= Set.new([array.object_id])
-
-      array.map do |element|
-        case element
-        when Hash  then filter_sensitive_hash(element, visited)
-        when Array then filter_sensitive_array(key, element, visited)
-        else            cast_value(key, element)
-        end
-      end
     end
   end
 end

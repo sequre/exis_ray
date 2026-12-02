@@ -123,22 +123,13 @@ module ExisRay
     end
 
     # Construye los campos KV de excepción para el log de `task_finished` failed.
-    # Siempre incluye `exception.type` / `exception.message` / `exception.stacktrace` (OTel v1.0).
-    # Incluye además `error_class` / `error_message` cuando
-    # `ExisRay.configuration.emit_legacy_exception_keys` es `true` (default durante la ventana
-    # de transición).
+    # Incluye `exception.type` / `exception.message` / `exception.stacktrace` (OTel v1.0).
     #
     # @param error [Exception]
     # @return [String]
     def self.format_exception_fields(error)
-      message_quoted = error.message.inspect
-      stack = format_stacktrace(error.backtrace)
-
-      parts = []
-      parts << "error_class=#{error.class} error_message=#{message_quoted}" if ExisRay.configuration.emit_legacy_exception_keys
-      parts << "exception.type=#{error.class} exception.message=#{message_quoted} " \
-               "exception.stacktrace=#{stack}"
-      parts.join(" ")
+      "exception.type=#{error.class} exception.message=#{error.message.inspect} " \
+        "exception.stacktrace=#{format_stacktrace(error.backtrace)}"
     end
 
     private_class_method :pod_identifier, :setup_tracer, :execute_with_optional_tags,

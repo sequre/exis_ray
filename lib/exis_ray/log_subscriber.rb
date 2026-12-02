@@ -112,8 +112,6 @@ module ExisRay
         server_address: extract_server_address(headers["HTTP_HOST"])
       }
 
-      data[:path] = payload[:path] if ExisRay.configuration.emit_legacy_path_key
-
       data.merge!(exception_data)
       data.merge!(self.class.extra_fields(event))
       data.compact
@@ -131,32 +129,18 @@ module ExisRay
     end
 
     # Extrae los datos de excepción para logs OTel.
-    # Siempre emite `exception.type`/`exception.message`/`exception.stacktrace` (OTel v1.0).
-    # Emite además los campos legacy (`error_class`/`error_message`) cuando
-    # `ExisRay.configuration.emit_legacy_exception_keys` es `true` (default durante la
-    # ventana de transición). Setear a `false` cuando los consumers hayan migrado.
+    # Emite `exception.type`/`exception.message`/`exception.stacktrace` (OTel v1.0).
     #
     # El stacktrace se toma de `payload[:exception_object]` (expuesto por Rails), no
     # de `payload[:exception]` que es solo `[class_name, message]`.
     #
     # @param payload [Hash] Payload completo del notification de Rails.
-    # @return [Hash] Campos exception.* (y error_class/error_message si el flag está activo).
+    # @return [Hash] Campos exception.*.
     def extract_exception_data(payload)
       exception_info = payload[:exception]
       return {} unless exception_info
 
-      exception_class = exception_info.first
-      exception_message = exception_info.last
-
-      data = {
-        "exception.type": exception_class,
-        "exception.message": exception_message
-      }
-
-      if ExisRay.configuration.emit_legacy_exception_keys
-        data[:error_class] = exception_class
-        data[:error_message] = exception_message
-      end
+      data = { "exception.type": exception_info.first, "exception.message": exception_info.last }
 
       exception_object = payload[:exception_object]
       if exception_object.respond_to?(:backtrace) && exception_object.backtrace

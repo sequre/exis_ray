@@ -1,6 +1,6 @@
 # Interfaz — exis_ray
 
-> meta: artefacto · RFC-004 (RBS firmas como modelo conceptual) · generado arch-structure · anclado a commit `b7b96c7` (v0.11.0) · cobertura **superficie pública consumer-facing completa**
+> meta: artefacto · RFC-004 (RBS firmas como modelo conceptual) · generado arch-structure · anclado a commit `b7b96c7` (v0.11.0); filas de logs (`install_log_formatter`, `SanitizingFormatter`, §4) actualizadas a mano leyendo el código en `21bb813` (exis_ray#23) · cobertura **superficie pública consumer-facing completa**
 
 ## 1. Resumen
 
@@ -17,6 +17,7 @@ API Ruby pública de la gema: módulo `ExisRay` (config + resolución de clases 
 | `ExisRay.configure` | method | `() { (Configuration) -> void } -> void` | bloque de configuración (`exis_ray.rb:60`) |
 | `ExisRay.configuration` | method | `() -> Configuration` | instancia singleton (`exis_ray.rb:46`) |
 | `ExisRay.configuration=` | writer | `(Configuration) -> void` | reemplaza la config — uso en tests (`exis_ray.rb:40`) |
+| `ExisRay.install_log_formatter` | method | `(Logger?) -> void` | pone el formatter según `log_format`: `JsonFormatter` en json, el que ya tenía envuelto en `SanitizingFormatter` en texto; `nil` no hace nada. Lo usa el Railtie para Rails y Sidekiq (`exis_ray.rb:72`) |
 | `ExisRay.current_class` | method | `() -> Class?` | resuelve `config.current_class`; memoizado en prod, re-resuelto en dev (`exis_ray.rb:71`) |
 | `ExisRay.reporter_class` | method | `() -> Class?` | resuelve `config.reporter_class` (`exis_ray.rb:88`) |
 | `ExisRay.sync_correlation_id` | method | `() -> void` | copia `Tracer.correlation_id` → `Current.correlation_id` (`exis_ray.rb:105`) |
@@ -73,7 +74,14 @@ API Ruby pública de la gema: módulo `ExisRay` (config + resolución de clases 
 
 | símbolo | tipo | firma | nota |
 |---|---|---|---|
-| `JsonFormatter#call` | method | `(severity, timestamp, progname, msg) -> String` | interfaz `Logger::Formatter`; emite JSON single-line con contexto inyectado (`json_formatter.rb:49`) |
+| `JsonFormatter#call` | method | `(severity, timestamp, progname, msg) -> String` | interfaz `Logger::Formatter`; emite JSON single-line con contexto inyectado, con lo sensible tapado y la línea dentro de `max_line_bytes` (ADR-131). Si tapar o escribir falla, emite el contexto con `filter_error`, nunca el mensaje (`json_formatter.rb:51`) |
+
+### `ExisRay::SanitizingFormatter` (`< SimpleDelegator`)
+
+| símbolo | tipo | firma | nota |
+|---|---|---|---|
+| `SanitizingFormatter.install` | method | `(Logger?) -> void` | envuelve el formatter de un logger (o de cada logger de un `BroadcastLogger`), una sola vez (`sanitizing_formatter.rb:18`) |
+| `SanitizingFormatter#call` | method | `(severity, time, progname, msg) -> String` | modo texto: le pasa al formatter envuelto el mensaje tapado y limitado; el formato no cambia. Si tapar falla, el mensaje es `filter_error=<clase>` (`sanitizing_formatter.rb:30`) |
 
 ### `ExisRay::LogSubscriber` (`< ActiveSupport::LogSubscriber`)
 
@@ -115,6 +123,7 @@ API Ruby pública de la gema: módulo `ExisRay` (config + resolución de clases 
 - **Superficie consumer-facing completa** para v0.11.0 — lo que un host app usa o subclasea.
 - **Helpers públicos-Ruby pero NO contrato:** `Tracer.generate_new_root` / `.clean_request_id`; `Reporter.build_from_tracer` / `.build_from_current` / `.*_to_old_sentry` / `.*_to_new_sentry` / `.session_*`; `TaskMonitor.setup_tracer` / `.pod_identifier` / `.log_event` / `.format_*`; helpers privados de `Current` (`assign_session_request_id`, `sync_reporter_correlation_id`, `sanitize_header_value` — sí marcados `private`, `current.rb:120`). Reachable por falta de `private` (salvo Current), pero son detalle de implementación; cambiar su firma no es breaking de contrato.
 - **Internos del formatter/subscriber:** los `inject_*`/`extract_*`/`parse_*` de `JsonFormatter` y `LogSubscriber` son privados de implementación — el contrato es `#call` / `#process_action` + los hooks de override.
-- **Constantes:** `JsonFormatter::SENSITIVE_KEYS`, `::SEVERITY_NUMBER`, `::KV_DETECT_RE` son detalle interno, no contrato.
+- **`ExisRay::LogSanitizer`** (`log_sanitizer.rb`): la pieza que decide qué se tapa, usada por los dos formatters. `#call`, `#sensitive?`, `#sanitize_text` y `.truncate_bytes` son públicos-Ruby pero **no contrato**: qué se tapa lo configura el servicio (`filtered_keys` / `unfiltered_keys`, ver `docs/config` §f.7), no llamándolo.
+- **Constantes:** `JsonFormatter::SEVERITY_NUMBER`, `::KV_DETECT_RE` y las de `LogSanitizer` (`DEFAULT_SENSITIVE`, `DIAGNOSTIC_KEYS`, `SENSITIVE_VALUE`, …) son detalle interno, no contrato. `JsonFormatter::SENSITIVE_KEYS` se eliminó en exis_ray#23 (grep en los clones de `services/` y `gems/`: 0 usos).
 - **Configuración:** el shape de `Configuration` (defaults, tipos, failure-modes) vive en [`docs/config/configuracion.md`](../config/configuracion.md) — acá solo se lista la clase y `json_logs?`.
 - **Comportamiento runtime** (secuencias de hidratación/emisión) → [`docs/behavior/behavior.md`](../behavior/behavior.md); **significado de términos** → [`docs/glossary/glossary.md`](../glossary/glossary.md).

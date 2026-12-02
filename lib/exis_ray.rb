@@ -17,7 +17,9 @@ require "exis_ray/task_monitor"
 require "exis_ray/http_middleware"
 require "exis_ray/current"
 require "exis_ray/reporter"
+require "exis_ray/log_sanitizer"
 require "exis_ray/json_formatter"
+require "exis_ray/sanitizing_formatter"
 
 # Integraciones Opcionales
 # Solo cargamos el middleware de Faraday si la gema está presente en el sistema.
@@ -59,6 +61,22 @@ module ExisRay
     # @yieldparam config [ExisRay::Configuration] El objeto de configuración.
     def configure
       yield(configuration)
+    end
+
+    # Pone el formatter de logs que corresponde a {Configuration#log_format}: {JsonFormatter} en JSON, o el que
+    # el logger ya tenía, envuelto en {SanitizingFormatter}, en texto (ADR-131). Lo usa el Railtie para el
+    # logger de Rails y el de Sidekiq.
+    #
+    # @param logger [Logger, nil]
+    # @return [void]
+    def install_log_formatter(logger)
+      return if logger.nil?
+
+      if configuration.json_logs?
+        logger.formatter = JsonFormatter.new
+      else
+        SanitizingFormatter.install(logger)
+      end
     end
 
     # --- Helpers Centralizados de Resolución de Clases ---

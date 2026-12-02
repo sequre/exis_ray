@@ -121,7 +121,7 @@ Todo proceso aislado debe reportar inicio y finalización con estructura consist
 - `event`: identificador de estado (`task_started`, `task_finished`, `job_started`, `job_finished`).
 - `outcome`: resultado final como **string semántico**, nunca un código numérico: `success`, `failed`, `aborted`.
 - `duration_s`: tiempo total de ejecución (reloj monotónico).
-- `error_class` y `error_message`: **obligatorios solo en caso de fallo**.
+- `exception.type` y `exception.message` (nombres de OpenTelemetry): **obligatorios solo en caso de fallo**.
 
 ```ruby
 start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -131,7 +131,7 @@ begin
   Rails.logger.info("component=billing event=task_finished outcome=success duration_s=#{duration_s} record_count=500")
 rescue => e
   duration_s = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
-  Rails.logger.error("component=billing event=task_finished outcome=failed duration_s=#{duration_s} error_class=#{e.class} error_message=\"#{e.message}\"")
+  Rails.logger.error("component=billing event=task_finished outcome=failed duration_s=#{duration_s} exception.type=#{e.class} exception.message=#{e.message.inspect}")
   raise
 end
 ```

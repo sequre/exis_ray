@@ -38,12 +38,10 @@ RSpec.describe ExisRay::Configuration do
       expect(config.deployment_environment).to be_nil
     end
 
-    it "emit_legacy_exception_keys por defecto es true (ventana de transición OTel)" do
-      expect(config.emit_legacy_exception_keys).to be true
-    end
-
-    it "emit_legacy_path_key por defecto es true (ventana de transición OTel url.path)" do
-      expect(config.emit_legacy_path_key).to be true
+    it "filtrado y topes por defecto: sin listas propias, 500 caracteres, 100 elementos, 8 KB y 64 KB" do
+      expect([config.filtered_keys, config.unfiltered_keys]).to eq([nil, nil])
+      expect([config.max_value_chars, config.max_array_items, config.max_line_bytes, config.max_traverse_bytes])
+        .to eq([500, 100, 8192, 65_536])
     end
   end
 
@@ -167,18 +165,8 @@ RSpec.describe ExisRay::Configuration do
       expect(config.log_subscriber_class).to eq("MyLogSubscriber")
     end
 
-    it "permite cambiar emit_legacy_exception_keys" do
-      config = described_class.new
-      config.emit_legacy_exception_keys = false
-
-      expect(config.emit_legacy_exception_keys).to be false
-    end
-
-    it "permite cambiar emit_legacy_path_key" do
-      config = described_class.new
-      config.emit_legacy_path_key = false
-
-      expect(config.emit_legacy_path_key).to be false
+    it "ya no tiene los flags de las claves viejas (se borraron en 0.12)" do
+      expect(described_class.new).not_to respond_to(:emit_legacy_exception_keys, :emit_legacy_path_key)
     end
   end
 end

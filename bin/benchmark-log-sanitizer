@@ -1,0 +1,61 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Benchmark del formatter con el sanitizer (exis_ray#23): cuánto tarda escribir una línea de log.
+# Uso: bundle exec bin/benchmark-log-sanitizer [iteraciones]
+#
+# Los mensajes imitan lo que loguean BCM y BMS: la respuesta de `GET /swarm` de Docker (1.600 bytes, con
+# `JoinTokens` cerca del final), un string `clave=valor`, dos mensajes de 64 KB (sin y con pares `clave=valor`) y
+# uno con mucho anidamiento.
+# El umbral del issue es p99 ≤ 1 ms por línea.
+
+require "bundler/setup"
+require "exis_ray"
+require "json"
+
+iterations = Integer(ARGV.fetch(0, "2000"))
+
+swarm = {
+  "ID" => "d0yasfwfz8g1ile82fnn2xlc6", "Version" => { "Index" => 10 },
+  "CreatedAt" => "2026-12-01T14:18:00.000Z", "UpdatedAt" => "2026-12-01T14:18:30.000Z",
+  "Spec" => {
+    "Name" => "default", "Labels" => {},
+    "Orchestration" => { "TaskHistoryRetentionLimit" => 5 },
+    "Raft" => { "SnapshotInterval" => 10_000, "KeepOldSnapshots" => 0, "LogEntriesForSlowFollowers" => 500,
+                "ElectionTick" => 10, "HeartbeatTick" => 1 },
+    "Dispatcher" => { "HeartbeatPeriod" => 5_000_000_000 },
+    "CAConfig" => { "NodeCertExpiry" => 7_776_000_000_000_000 },
+    "TaskDefaults" => {}, "EncryptionConfig" => { "AutoLockManagers" => false }
+  },
+  "TLSInfo" => { "TrustRoot" => "-----BEGIN CERTIFICATE-----\n#{"A" * 560}\n-----END CERTIFICATE-----\n",
+                 "CertIssuerSubject" => "MBMxETAPBgNVBAMTCHN3YXJtLWNh", "CertIssuerPublicKey" => "B" * 120 },
+  "RootRotationInProgress" => false, "DefaultAddrPool" => ["10.0.0.0/8"], "SubnetSize" => 24, "DataPathPort" => 4789,
+  "JoinTokens" => { "Worker" => "SWMTKN-1-#{"w" * 50}-#{"x" * 25}", "Manager" => "SWMTKN-1-#{"m" * 50}-#{"y" * 25}" }
+}
+
+messages = {
+  "swarm (Hash, 1.6 KB)" => { event: "bug_bunny.rpc.response", route: "swarm/swarm", body: swarm },
+  "swarm como string JSON" => { event: "bug_bunny.rpc.response", body: JSON.generate(swarm) },
+  "clave=valor" => "event=box.sync cluster_id=abc token=secret count=12 queue_opts={\"exclusive\":false}",
+  "string de 64 KB" => { event: "big", body: "x" * 65_000 },
+  "64 KB con clave=valor" => { event: "big", body: "k=v x token=abc " * 4_000 },
+  "anidado (profundidad 30)" => { event: "deep", data: (1..30).reduce({ "leaf" => "v" }) { |acc, i| { "l#{i}" => acc } } }
+}
+
+ExisRay.configuration.filtered_keys = %w[data]
+formatter = ExisRay::JsonFormatter.new
+def formatter.current_tags = []
+
+puts "iteraciones=#{iterations} ruby=#{RUBY_VERSION}"
+messages.each do |name, msg|
+  times = Array.new(iterations) do
+    start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    formatter.call("INFO", Time.now, nil, msg)
+    Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
+  end.sort
+  p50 = times[times.size / 2] * 1000
+  p99 = times[(times.size * 0.99).floor] * 1000
+  line = formatter.call("INFO", Time.now, nil, msg)
+  printf("%<name>-28s p50=%<p50>.3f ms  p99=%<p99>.3f ms  bytes=%<bytes>d  tokens_en_claro=%<leak>s\n",
+         name: name, p50: p50, p99: p99, bytes: line.bytesize, leak: line.include?("SWMTKN") ? "SI" : "no")
+end
