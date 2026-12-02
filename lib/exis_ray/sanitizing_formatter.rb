@@ -57,6 +57,8 @@ module ExisRay
       max = ExisRay.configuration.max_line_bytes
       return line if !line.is_a?(String) || line.bytesize <= max
 
+      # Los 64 bytes son lugar para lo que se agrega después del recorte: el marcador
+      # `…[TRUNCATED size=N]` (40 bytes con un N de 20 dígitos) y el salto de línea.
       "#{LogSanitizer.truncate_bytes(line, max - 64)}#{"\n" if line.end_with?("\n")}"
     end
   end

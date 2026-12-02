@@ -37,6 +37,12 @@ RSpec.describe ExisRay::Configuration do
     it "deployment_environment por defecto es nil fuera de Rails" do
       expect(config.deployment_environment).to be_nil
     end
+
+    it "filtrado y topes por defecto: sin listas propias, 500 caracteres, 100 elementos, 8 KB y 64 KB" do
+      expect([config.filtered_keys, config.unfiltered_keys]).to eq([nil, nil])
+      expect([config.max_value_chars, config.max_array_items, config.max_line_bytes, config.max_traverse_bytes])
+        .to eq([500, 100, 8192, 65_536])
+    end
   end
 
   describe "resource attributes OTel" do
